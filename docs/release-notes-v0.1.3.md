@@ -27,15 +27,31 @@ Everything else is unchanged from [v0.1.2](release-notes-v0.1.2.md).
   on by default. Turning it off stops all trusted scriptlets; YouTube video ads then come back.
   It applies to pages loaded after the change.
 - **Google is the default search engine** for address-bar searches. If you picked an engine in
-  Settings before, that choice is kept; change it under Settings → Search engine.
+  Settings before, that choice is kept, with no migration. Because the v0.1.2 settings page saved
+  every field on any change, an engine saved then (such as Brave) stays until you change it under
+  Settings → Search engine.
 - **Lists refresh once after upgrading** so the new list and trust settings take effect. This
   happens on the first start of v0.1.3.
 
 ## Trust trade-off
 
-Trusted scriptlets can change what a page receives from the network and run in the page. With them
-on, whoever controls the official uBlock Origin list hosting could run script in the pages you visit.
-uBlock Origin users give these lists the same trust. If you prefer not to, use strict mode.
+Trusted scriptlets can rewrite network and JSON responses, change function arguments, set
+cookies and storage, click elements and insert HTML on the sites a rule targets.
+
+- **Who is trusted:** only the two official uBlock Origin lists, "uBlock filters" and "uBlock
+  filters - Quick fixes". EasyList, EasyPrivacy, uBlock privacy, uBlock unbreak, Peter Lowe's list
+  and any other list can never run them. A trusted rule in those lists does nothing.
+- **What they can run:** the scriptlet code is pinned to uBlock Origin 1.77.4 and checked by SHA-256.
+  The lists choose which scriptlet runs, where, and with which arguments; they cannot add new code.
+- **Where:** the same sites uBlock Origin covers, not only YouTube (about 1,176 hostnames at the
+  time of writing, none of them "all sites").
+- **Default:** on, for new profiles and for upgrades, to match uBlock Origin.
+- **Risk:** the lists are downloaded over HTTPS without a signature. Whoever controls the list
+  hosting could change what runs on those sites, within the pinned scriptlets. uBlock Origin users
+  give these lists the same trust.
+- **Strict mode:** turn off Settings -> Filter lists -> "Trusted scriptlets from uBlock Origin
+  lists". New page loads then run no trusted scriptlets; open pages keep what they already run
+  until reloaded.
 
 ## Testing
 

@@ -50,8 +50,10 @@ register anything. Release notes: [`docs/release-notes-v0.1.3.md`](docs/release-
 
 Shields runs uBlock Origin scriptlets (pinned to uBO 1.77.4, see
 [`docs/shields-scriptlets.md`](docs/shields-scriptlets.md)) to remove YouTube's ad data on
-youtube.com pages. This relies on trusted scriptlets from the official uBlock Origin lists, which
-you can turn off in Settings -> Filter lists (strict mode; YouTube video ads then come back).
+youtube.com pages. This relies on trusted scriptlets, which run only from the two official
+uBlock Origin lists ("uBlock filters" and "Quick fixes"), use pinned and hash-checked scriptlet code,
+and apply wherever those lists target, not only YouTube. They are on by default; turn them off in
+Settings -> Filter lists for strict mode (YouTube video ads then come back).
 Embeds on `youtube-nocookie.com` and other sites' pages are not covered, the scriptlet library is
 not refreshed automatically, and YouTube can change how it serves ads at any time.
 
