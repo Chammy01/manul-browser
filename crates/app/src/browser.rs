@@ -1017,6 +1017,18 @@ impl Browser {
         self.open_tab(window, record, self.tabs.active().id)
     }
 
+    /// Default-browser launch: open each URL in a new tab; the last ends up active.
+    pub(crate) fn open_launch_urls(&mut self, urls: &[String]) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        for url in urls {
+            if let Err(error) = self.open_tab_in(&window, url.clone(), None) {
+                eprintln!("Manul: {error}");
+            }
+        }
+    }
+
     /// M4: reload container metadata (after manul://privacy changes) and republish.
     fn reload_containers(&mut self, window: &AppWindow) -> AppResult {
         self.containers = self.store.containers()?;
@@ -1538,7 +1550,7 @@ fn focus_chrome(window: &slint::Window) {
     }
 }
 
-fn window_hwnd(window: &slint::Window) -> Option<HWND> {
+pub(crate) fn window_hwnd(window: &slint::Window) -> Option<HWND> {
     let native = window.window_handle();
     let RawWindowHandle::Win32(handle) = native.window_handle().ok()?.as_raw() else {
         return None;

@@ -2979,6 +2979,7 @@ dependencies = [
  "slint",
  "tempfile",
  "ureq",
+ "url",
  "windows",
  "winresource",
  "zeroize",

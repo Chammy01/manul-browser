@@ -3,6 +3,8 @@
 
 mod browser;
 mod icon;
+mod instance;
+mod launch;
 mod persist;
 mod profile;
 mod shields;
@@ -37,6 +39,7 @@ struct App {
 }
 
 struct AppWindowEntry {
+    kind: WindowKind,
     // Keeps the Slint window alive; `Browser` only holds a weak handle.
     _window: manul_ui::AppWindow,
     // Polls until winit created the native window, then attaches the browser.
@@ -86,11 +89,75 @@ impl App {
             }
         });
         self.windows.borrow_mut().push(AppWindowEntry {
+            kind,
             _window: window,
             _attach: attach,
             browser,
         });
         Ok(())
+    }
+
+    /// Open the URLs of a default-browser launch (command line or forwarded).
+    /// Retries until the target window's browser has attached (winit creates
+    /// the native window only once the event loop runs).
+    fn apply_launch(self: &Rc<Self>, launch: launch::Launch, focus: bool) {
+        for rejected in &launch.rejected {
+            eprintln!("Manul: ignored argument: {rejected}");
+        }
+        let index = if launch.private {
+            if let Err(error) = self.open_window(WindowKind::Private) {
+                eprintln!("Manul: private window failed: {error}");
+                return;
+            }
+            self.windows.borrow().len() - 1
+        } else {
+            match self
+                .windows
+                .borrow()
+                .iter()
+                .position(|entry| entry.kind == WindowKind::Normal)
+            {
+                Some(index) => index,
+                None => return,
+            }
+        };
+        self.apply_launch_when_ready(index, launch.urls, focus, 500);
+    }
+
+    fn apply_launch_when_ready(
+        self: &Rc<Self>,
+        index: usize,
+        urls: Vec<String>,
+        focus: bool,
+        tries_left: u32,
+    ) {
+        let ready = {
+            let windows = self.windows.borrow();
+            windows.get(index).and_then(|entry| {
+                let browser = entry.browser.borrow().clone()?;
+                Some((browser, entry._window.as_weak()))
+            })
+        };
+        let Some((browser, window)) = ready else {
+            if tries_left > 0 {
+                let app = Rc::downgrade(self);
+                slint::Timer::single_shot(Duration::from_millis(20), move || {
+                    if let Some(app) = app.upgrade() {
+                        app.apply_launch_when_ready(index, urls, focus, tries_left - 1);
+                    }
+                });
+            }
+            return;
+        };
+        if !urls.is_empty() {
+            browser.borrow_mut().open_launch_urls(&urls);
+        }
+        if focus
+            && let Some(window) = window.upgrade()
+            && let Some(hwnd) = browser::window_hwnd(window.window())
+        {
+            instance::focus_window(hwnd);
+        }
     }
 
     fn private_opener(self: &Rc<Self>) -> Rc<dyn Fn()> {
@@ -105,6 +172,11 @@ impl App {
     }
 }
 
+thread_local! {
+    /// UI-thread handle for closures queued by the pipe listener thread.
+    static APP: RefCell<Weak<App>> = const { RefCell::new(Weak::new()) };
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     BENCH_LOW_MEMORY.get_or_init(|| std::env::var("MANUL_BENCH_LOW_MEMORY").as_deref() != Ok("0"));
     BENCH_HYDRATE.get_or_init(|| std::env::var("MANUL_BENCH_HYDRATE").as_deref() == Ok("1"));
@@ -113,6 +185,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var_os("LOCALAPPDATA")
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is unset"))?,
     );
+    let launch = launch::parse_args(&std::env::args_os().skip(1).collect::<Vec<_>>());
+    // Single-instance guard: must precede `profile::resolve`, which renames the
+    // legacy Velin profile. (Directory name matches `profile`'s; not touched here.)
+    let names = instance::InstanceNames::for_profile(&local_app_data.join("Manul"));
+    let _primary = match instance::acquire(&names) {
+        Ok(instance::Instance::Primary(lock)) => lock,
+        Ok(instance::Instance::Secondary) => {
+            match instance::forward(&names, &launch, instance::Timeouts::default()) {
+                Ok(()) => std::process::exit(0),
+                Err(error) => {
+                    eprintln!("Manul: could not reach the running instance: {error}");
+                    show_startup_error("Manul is already running but is not responding.");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Err(error) => {
+            eprintln!("Manul: single-instance check failed: {error}");
+            show_startup_error(&format!("Manul could not start: {error}"));
+            std::process::exit(1);
+        }
+    };
     let data_dir = match profile::resolve(&local_app_data) {
         Ok(dir) => dir,
         Err(error) => {
@@ -139,7 +233,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         windows: RefCell::default(),
         startup_error: RefCell::default(),
     });
+    APP.with(|slot| *slot.borrow_mut() = Rc::downgrade(&app));
+    let _listener = match instance::start_listener(&names, |launch| {
+        // Listener thread: hand the parsed launch to the UI thread, nothing else.
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(app) = APP.with(|slot| slot.borrow().upgrade()) {
+                app.apply_launch(launch, true);
+            }
+        });
+    }) {
+        Ok(listener) => Some(listener),
+        Err(error) => {
+            eprintln!("Manul: could not start launch forwarding: {error}");
+            None
+        }
+    };
     app.open_window(WindowKind::Normal)?;
+    if !launch.urls.is_empty() || launch.private || !launch.rejected.is_empty() {
+        app.apply_launch(launch, false);
+    }
     slint::run_event_loop()?;
 
     // Drop every browser (and its WebViews) before the shared engine. Windows

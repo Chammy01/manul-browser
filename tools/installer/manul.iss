@@ -1,6 +1,5 @@
 ; Manul per-user installer (Inno Setup 6). Build with tools/installer/build.ps1.
-; Default-browser registration is intentionally absent until the app handles
-; command-line URLs and single-instance forwarding.
+; Registers Manul under Windows Settings > Default apps (HKCU only; never writes UserChoice).
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif
@@ -36,6 +35,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
+ChangesAssociations=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
@@ -48,8 +48,30 @@ Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{autoprograms}\Manul"; Filename: "{app}\manul.exe"; AppUserModelID: "Manul.Browser"
 Name: "{autodesktop}\Manul"; Filename: "{app}\manul.exe"; AppUserModelID: "Manul.Browser"; Tasks: desktopicon
 
+[Registry]
+; Default apps registration (per user). The user selects Manul in Settings.
+Root: HKCU; Subkey: "Software\Classes\ManulHTML"; ValueType: string; ValueName: ""; ValueData: "Manul HTML Document"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ManulHTML\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\manul.exe,0"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ManulHTML\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\manul.exe"" ""%1"""; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ManulURL"; ValueType: string; ValueName: ""; ValueData: "Manul URL"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ManulURL"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\ManulURL\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\manul.exe,0"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ManulURL\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\manul.exe"" ""%1"""; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Manul"; ValueType: string; ValueName: ""; ValueData: "Manul"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Manul\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Manul"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Manul\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Manul, a private and fast web browser"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Manul\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\manul.exe,0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Manul\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "ManulURL"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Manul\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "ManulURL"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Manul\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "ManulHTML"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Manul\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "ManulHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Manul\Capabilities\StartMenu"; ValueType: string; ValueName: ""; ValueData: "Manul"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Manul\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\manul.exe"""; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Manul"; ValueData: "Software\Clients\StartMenuInternet\Manul\Capabilities"; Flags: uninsdeletevalue
+
 [Run]
 Filename: "{app}\manul.exe"; Description: "Launch Manul"; Flags: nowait postinstall skipifsilent
+Filename: "ms-settings:defaultapps"; Description: "Open Windows Default apps to make Manul your default browser"; Flags: shellexec postinstall skipifsilent unchecked
 
 [Code]
 var
