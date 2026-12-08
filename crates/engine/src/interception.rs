@@ -14,7 +14,9 @@ use windows::{
     core::{BOOL, HSTRING, Interface, PWSTR, Result, w},
 };
 
-use crate::{ContentHooks, RequestInfo, RequestVerdict, TabEvent, is_internal_url};
+use crate::{
+    ContentHooks, RequestInfo, RequestVerdict, TabEvent, docscript::DocScripts, is_internal_url,
+};
 
 /// Called once per tab right after the WebView is created.
 pub(crate) fn register(
@@ -22,6 +24,7 @@ pub(crate) fn register(
     environment: &ICoreWebView2Environment,
     hooks: Rc<ContentHooks>,
     emit: Rc<dyn Fn(TabEvent)>,
+    doc_scripts: Rc<DocScripts>,
 ) -> Result<()> {
     let mut token = 0;
     let state = Rc::new(RefCell::new(NavigationState::default()));
@@ -33,6 +36,8 @@ pub(crate) fn register(
             &WebResourceRequestedEventHandler::create(Box::new({
                 let environment = environment.clone();
                 let check = hooks.check_request.clone();
+                let hooks = hooks.clone();
+                let doc_scripts = doc_scripts.clone();
                 let emit = emit.clone();
                 move |sender, args| {
                     let (Some(sender), Some(args)) = (sender, args) else {
@@ -41,13 +46,14 @@ pub(crate) fn register(
                     let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                     args.ResourceContext(&mut context)?;
                     let resource_type = resource_type(context);
-                    // The event context alone cannot distinguish frame documents.
-                    if resource_type == "document" {
-                        return Ok(());
-                    }
                     let mut uri = PWSTR::null();
                     args.Request()?.Uri(&mut uri)?;
                     let url = take_pwstr(uri);
+                    // The event context alone cannot distinguish frame documents;
+                    // script registration matches the main document by URL.
+                    if resource_type == "document" {
+                        return doc_scripts.on_document_request(&sender, &args, &url, &hooks);
+                    }
                     if is_internal_url(&url) {
                         return Ok(());
                     }
@@ -96,7 +102,7 @@ pub(crate) fn register(
                 let state = state.clone();
                 move |sender, args| {
                     if let (Some(sender), Some(args)) = (sender, args) {
-                        navigation_starting(&sender, &args, &state, &hooks, &*emit)?;
+                        navigation_starting(&sender, &args, &state, &hooks, &*emit, &doc_scripts)?;
                     }
                     Ok(())
                 }
@@ -149,7 +155,7 @@ fn canonical_uri(url: &str) -> Result<IUri> {
     unsafe { CreateUri(&HSTRING::from(url), Uri_CREATE_CANONICALIZE, None) }
 }
 
-fn same_uri(first: &str, second: &str) -> bool {
+pub(crate) fn same_uri(first: &str, second: &str) -> bool {
     first == second
         || (|| unsafe { canonical_uri(first)?.IsEqual(&canonical_uri(second)?) })()
             .is_ok_and(|equal| equal.as_bool())
@@ -161,6 +167,7 @@ fn navigation_starting(
     state: &RefCell<NavigationState>,
     hooks: &ContentHooks,
     emit: &dyn Fn(TabEvent),
+    doc_scripts: &DocScripts,
 ) -> Result<()> {
     let mut id = 0;
     let mut uri = PWSTR::null();
@@ -173,8 +180,10 @@ fn navigation_starting(
     let url = take_pwstr(uri);
     if is_internal_url(&url) {
         state.borrow_mut().active = None;
+        doc_scripts.clear(sender);
         return Ok(());
     }
+    doc_scripts.note_navigation(sender, &url);
     let mut chain = {
         let mut state = state.borrow_mut();
         if redirected.as_bool() {

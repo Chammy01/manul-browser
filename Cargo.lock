@@ -3003,6 +3003,10 @@ name = "manul-shields"
 version = "0.1.1"
 dependencies = [
  "adblock",
+ "base64",
+ "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
  "ureq",
  "url",

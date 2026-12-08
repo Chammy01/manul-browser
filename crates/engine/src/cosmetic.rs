@@ -7,7 +7,7 @@ use webview2_com::{
 };
 use windows::core::{HSTRING, PWSTR};
 
-use crate::{ContentHooks, TabEvent};
+use crate::{ContentHooks, TabEvent, docscript::DocScripts};
 
 const MAX_NAMES: usize = 500;
 /// Both cosmetic kinds (`cosmetic-page`, `cosmetic-nodes`) start with this.
@@ -155,6 +155,7 @@ pub(crate) fn register(
     core: &ICoreWebView2,
     hooks: Rc<ContentHooks>,
     _emit: Rc<dyn Fn(TabEvent)>,
+    doc_scripts: Rc<DocScripts>,
 ) -> windows::core::Result<()> {
     let mut token = 0;
     let document = RefCell::new(None);
@@ -172,6 +173,7 @@ pub(crate) fn register(
                             handle_message(
                                 &sender,
                                 &hooks,
+                                &doc_scripts,
                                 &document,
                                 &take_pwstr(source),
                                 &message,
@@ -210,6 +212,7 @@ struct CosmeticDocument {
 fn handle_message(
     core: &ICoreWebView2,
     hooks: &ContentHooks,
+    doc_scripts: &DocScripts,
     document: &RefCell<Option<CosmeticDocument>>,
     source: &str,
     message: &str,
@@ -279,7 +282,9 @@ fn handle_message(
     // ExecuteScript is asynchronous. The token check prevents late replies
     // from affecting a replacement document.
     let _ = unsafe { core.ExecuteScript(&HSTRING::from(js), None) };
-    if let Some(script) = script {
+    // A document-start registration already ran these scriptlets; running them
+    // again after load would only double-wrap the page's APIs.
+    if let Some(script) = script.filter(|_| !doc_scripts.covers(&url)) {
         // A scriptlet parse error must not suppress the style or observer.
         let js = format!(
             "(() => {{ try {{ if (window.__manulApplyCosmetics?.('{token}', false, false, '')) {{\n{script}\n}} }} catch {{}} }})();"

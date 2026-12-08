@@ -16,10 +16,12 @@ use adblock::{
     Engine,
     lists::{FilterSet, ParseOptions, parse_filter},
     request::Request,
+    resources::Resource,
 };
 use url::{Host, Url};
 
 mod cache;
+pub mod library;
 
 #[derive(Debug)]
 pub struct ShieldsError(pub String);
@@ -85,6 +87,9 @@ pub struct ListUpdate {
     rule_count: usize,
     per_list: Vec<ListRuleCount>,
     downloaded_at: SystemTime,
+    /// uBlock Origin scriptlet library (cached or freshly downloaded); `None`
+    /// if it could not be obtained, in which case the engine keeps its own.
+    resources: Option<Vec<Resource>>,
 }
 
 impl ListUpdate {
@@ -95,6 +100,7 @@ impl ListUpdate {
         text: &str,
         per_list: Vec<ListRuleCount>,
         downloaded_at: SystemTime,
+        resources: Option<Vec<Resource>>,
     ) -> Self {
         let rule_count = per_list.iter().map(|list| list.rules).sum();
         let serialized = build_engine(text).serialize();
@@ -111,6 +117,7 @@ impl ListUpdate {
             rule_count,
             per_list: status.per_list,
             downloaded_at,
+            resources,
         }
     }
 }
@@ -119,6 +126,8 @@ impl ListUpdate {
 pub struct Shields {
     engine: Engine,
     status: ListStatus,
+    /// Scriptlet library given to `engine`; re-applied when the engine is replaced.
+    resources: Vec<Resource>,
     /// Cosmetic exceptions of the last page asked about by `generic_hide_css`
     /// (it runs on every DOM-mutation batch, so don't recompute per call).
     exceptions: RefCell<Option<(String, GenericExceptions)>>,
@@ -139,7 +148,7 @@ impl Shields {
                 eprintln!("Manul Shields cache: {error}");
                 None
             });
-        let (engine, status) = cached.unwrap_or_else(|| {
+        let (mut engine, status) = cached.unwrap_or_else(|| {
             (
                 Engine::default(),
                 ListStatus {
@@ -149,9 +158,15 @@ impl Shields {
                 },
             )
         });
+        // Scriptlet library: without it `+js(...)` rules resolve to no script.
+        let resources = library::load(&config).unwrap_or_default();
+        if !resources.is_empty() {
+            engine.use_resources(resources.clone());
+        }
         Self {
             engine,
             status,
+            resources,
             exceptions: RefCell::new(None),
         }
     }
@@ -224,6 +239,12 @@ impl Shields {
         engine
             .deserialize(&update.serialized)
             .map_err(|error| ShieldsError(format!("Manul Shields engine: {error}")))?;
+        if let Some(resources) = update.resources {
+            self.resources = resources;
+        }
+        if !self.resources.is_empty() {
+            engine.use_resources(self.resources.clone());
+        }
         self.engine = engine;
         self.status = ListStatus {
             rule_count: update.rule_count,
@@ -276,6 +297,9 @@ pub fn update_due(config: &ShieldsConfig) -> bool {
     cache::last_updated(config)
         .and_then(|timestamp| timestamp.elapsed().ok())
         .is_none_or(|age| age > LIST_MAX_AGE)
+        // An install upgraded from a build without the scriptlet library
+        // fetches it on the next refresh rather than waiting a day.
+        || library::fetch_due(config)
 }
 
 const DEFAULT_LISTS: &[(&str, &str)] = &[
@@ -336,11 +360,27 @@ pub fn download_lists(config: &ShieldsConfig) -> Result<ListUpdate> {
             "all Shields filter list downloads failed".into(),
         ));
     }
+    // The scriptlet library is pinned: reuse the cache, download only when it
+    // is missing. A failure leaves the lists usable and is retried next time.
+    let resources = library::load(config).or_else(|| match library::download() {
+        Ok(resources) => {
+            if let Err(error) = library::save(config, &resources) {
+                eprintln!("Manul Shields scriptlet cache: {error}");
+            }
+            Some(resources)
+        }
+        Err(error) => {
+            eprintln!("Manul Shields scriptlets: {error}");
+            library::note_failure(config);
+            None
+        }
+    });
     Ok(ListUpdate::prepare(
         config,
         &text,
         per_list,
         SystemTime::now(),
+        resources,
     ))
 }
 

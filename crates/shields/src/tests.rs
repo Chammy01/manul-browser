@@ -94,15 +94,25 @@ fn cache_round_trip_and_corruption() {
     };
     let downloaded_at = SystemTime::now() - LIST_MAX_AGE - Duration::from_secs(1);
     shields
-        .install_update(ListUpdate::prepare(&config, RULES, counts(), downloaded_at))
+        .install_update(ListUpdate::prepare(
+            &config,
+            RULES,
+            counts(),
+            downloaded_at,
+            None,
+        ))
         .unwrap();
     assert!(update_due(&config));
+    // No scriptlet library is cached here; a recent failed download keeps it
+    // from making the lists "due" again.
+    library::note_failure(&config);
     shields
         .install_update(ListUpdate::prepare(
             &config,
             RULES,
             counts(),
             SystemTime::now(),
+            None,
         ))
         .unwrap();
     assert!(!update_due(&config));
@@ -172,7 +182,7 @@ fn downloads_real_lists() {
     let start = std::time::Instant::now();
     let update = download_lists(&config).unwrap();
     let download = start.elapsed();
-    let mut shields = Shields::new(config);
+    let mut shields = Shields::new(config.clone());
     let install_start = std::time::Instant::now();
     shields.install_update(update).unwrap();
     let install = install_start.elapsed();
@@ -181,4 +191,19 @@ fn downloads_real_lists() {
         "Downloaded + built {count} rules in {download:.2?} (background), UI-thread install {install:.2?}"
     );
     assert!(count > 0);
+    // The pinned scriptlet library was fetched, verified and cached, and the
+    // YouTube lists now yield an injectable script for the watch page.
+    assert!(library::load(&config).is_some());
+    let youtube = shields
+        .page_cosmetics("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        .script
+        .expect("YouTube scriptlets");
+    println!("YouTube script: {} bytes", youtube.len());
+    assert!(youtube.contains("adPlacements") || youtube.contains("playerResponse"));
+    assert!(
+        shields
+            .page_cosmetics("https://example.com/")
+            .script
+            .is_none()
+    );
 }

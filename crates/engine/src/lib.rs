@@ -25,6 +25,7 @@ mod about;
 mod autofill;
 mod cookies;
 mod cosmetic;
+mod docscript;
 mod find;
 mod fingerprint;
 mod icons;
@@ -558,6 +559,8 @@ pub struct CosmeticPage {
 pub type CheckRequestFn = Rc<dyn Fn(&RequestInfo) -> RequestVerdict>;
 pub type RewriteNavigationFn = Rc<dyn Fn(&str, bool) -> NavigationRewrite>;
 pub type CosmeticPageFn = Rc<dyn Fn(&str) -> CosmeticPage>;
+/// Script (Shields scriptlets) to run at document start for a top-level URL.
+pub type DocumentScriptFn = Rc<dyn Fn(&str) -> Option<String>>;
 pub type CosmeticNodesFn = Rc<dyn Fn(&str, &[String], &[String]) -> String>;
 pub type PermissionFn = Rc<dyn Fn(&str, PermissionKind) -> Option<bool>>;
 pub type ForceDarkFn = Rc<dyn Fn(&str) -> bool>;
@@ -599,6 +602,9 @@ pub struct ContentHooks {
     pub cosmetic_page: CosmeticPageFn,
     /// Generic hiding: (page url, class names, ids) seen in the DOM -> CSS to inject.
     pub cosmetic_nodes: CosmeticNodesFn,
+    /// Scriptlet JS registered before the page's own scripts run (YouTube ad
+    /// data must be intercepted before the initial player response is read).
+    pub document_script: DocumentScriptFn,
     /// M3: remembered decision for (origin, kind): `Some(allow)`, or `None` to
     /// ask the user (engine defers and emits `TabEvent::PermissionRequested`).
     pub permission: PermissionFn,
@@ -622,6 +628,7 @@ impl Default for ContentHooks {
             rewrite_navigation: Rc::new(|_, _| NavigationRewrite::default()),
             cosmetic_page: Rc::new(|_| CosmeticPage::default()),
             cosmetic_nodes: Rc::new(|_, _, _| String::new()),
+            document_script: Rc::new(|_| None),
             permission: Rc::new(|_, _| None),
             force_dark: Rc::new(|_| false),
             fingerprint: Rc::new(FingerprintConfig::default),
@@ -743,9 +750,17 @@ impl Engine {
         let core = unsafe { controller.CoreWebView2() }.map_err(engine_error)?;
         let environment = view.environment();
         // Shields: network blocking / HTTPS upgrade / param stripping, then cosmetics.
-        interception::register(&core, &environment, hooks.clone(), on_event.clone())
+        let doc_scripts = Rc::new(docscript::DocScripts::default());
+        interception::register(
+            &core,
+            &environment,
+            hooks.clone(),
+            on_event.clone(),
+            doc_scripts.clone(),
+        )
+        .map_err(engine_error)?;
+        cosmetic::register(&core, hooks.clone(), on_event.clone(), doc_scripts)
             .map_err(engine_error)?;
-        cosmetic::register(&core, hooks.clone(), on_event.clone()).map_err(engine_error)?;
         // Before the first navigation so page scripts never see real values.
         let fingerprint =
             fingerprint::register(&core, profile, hooks.clone()).map_err(engine_error)?;

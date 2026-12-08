@@ -89,6 +89,16 @@ impl ShieldsState {
                     }
                 }
             }),
+            document_script: Rc::new({
+                let shared = shared.clone();
+                move |url| {
+                    let state = shared.borrow();
+                    if !state.prefs.hide_ad_boxes || !state.enabled(url) {
+                        return None;
+                    }
+                    state.engine.page_cosmetics(url).script
+                }
+            }),
             cosmetic_nodes: Rc::new({
                 let shared = shared.clone();
                 move |url, classes, ids| {
