@@ -44,3 +44,10 @@ Outputs go to `E:\cargo-target\promo\`. Change the folder with `--out <dir>`. Ot
 The sound effects mark the scene changes at 4, 9, 16, 21, 26 and 30 s and the Zapper click at
 23.5 s. Their event times are hard-coded in `sfx.js`, so if you retime a scene in `scene.html`,
 update `sfx.js` to match.
+
+## Music and final mix
+
+`python music.py music.wav 35` synthesizes the original background bed (no samples). The final
+mix uses ElevenLabs voiceover clips (not in the repo), the bed ducked under the voice with
+`sidechaincompress`, `sfx.wav`, and the silent render padded to 35 s; loudness is normalized to
+-16 LUFS.
