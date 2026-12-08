@@ -46,6 +46,11 @@ The installer registers Manul in Windows Settings -> Default apps (you still pic
 [`docs/default-browser-spec.md`](docs/default-browser-spec.md)). The portable zip does not
 register anything. Release notes: [`docs/release-notes-v0.1.1.md`](docs/release-notes-v0.1.1.md).
 
+## Known limitations
+
+YouTube in-stream video ads are not blocked yet: Shields blocks ad requests and hides ad elements,
+but does not run the scripts needed to strip YouTube's ad data from the player.
+
 ## Build from source
 
 ```

@@ -25,6 +25,13 @@ Adds default-browser support. Everything else is unchanged from [v0.1.0](release
 - **Not code-signed**: Windows SmartScreen will warn on first run for both downloads (More info
   -> Run anyway). No auto-updater. Windows 11 only.
 
+## Known limitations
+
+- **YouTube in-stream video ads are not blocked.** Shields blocks ad network requests and hides ad
+  elements, but it does not yet run the scripts that remove YouTube's ad data from the player, so
+  video ads on YouTube can still play. Support is planned for a later release.
+- The Zapper "rule already saved or site limit reached" message does not yet say which case.
+
 ## Notes
 
 - Memory figures are those of v0.1.0 (see its notes); they were not re-measured for this release.
