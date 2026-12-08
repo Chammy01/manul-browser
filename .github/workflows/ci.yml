@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly, so new advisories surface even without pushes (Mondays 03:00 UTC).
+  schedule:
+    - cron: '0 3 * * 1'
 
 permissions:
   contents: read
@@ -15,7 +18,7 @@ jobs:
   check:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -27,13 +30,13 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
-  # Advisory only: a new advisory in a dependency should be seen, not block
-  # unrelated changes.
+  # Required: fails on any vulnerability (cargo-audit's default), unsound or
+  # yanked crate. Unmaintained advisories are printed as warnings only.
+  # A direct run needs no `checks: write` (rustsec/audit-check did).
   audit:
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@v5
+      - uses: taiki-e/install-action@cargo-audit
+      - name: Audit
+        run: cargo audit --deny unsound --deny yanked
