@@ -119,5 +119,7 @@ the network, the first load falls back to the late injection.
   must be gone, other data kept, same-host iframes and other hosts untouched.
 * During development the converter output was compared with uBO's own modules
   evaluated in Node (131/131 identical function text).
-* Not automatable here: real WebView2 timing on live YouTube. See the v0.1.2
-  hand-test list in the implementation report.
+* Not automatable here: real WebView2 timing on live YouTube. For v0.1.2 the
+  maintainer tested Manul with a fresh profile and everything passed: library
+  download, first playback, later videos, Shorts, the Shields toggle, embeds
+  and unrelated sites. See [release-notes-v0.1.2.md](release-notes-v0.1.2.md).
