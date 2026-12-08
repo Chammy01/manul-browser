@@ -1,8 +1,8 @@
 # Manul
 
-https://github.com/user-attachments/assets/461c6fa5-976c-4050-9e0a-bda9a0a73280
+https://github.com/user-attachments/assets/be842971-6df7-46ef-b1d7-7263b16775af
 
-**[Download v0.1.1](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.2)** · Video not playing? [Open the MP4](https://github.com/Chammy01/manul-browser/releases/download/v0.1.0/manul-v0.1.0-demo.mp4)
+**[Download v0.1.2](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.2)** · Video not playing? [Open the MP4](https://github.com/Chammy01/manul-browser/releases/download/v0.1.2/manul-demo.mp4)
 
 A Windows 11 browser built to stay light: a native [Slint](https://slint.dev) interface written in
 Rust over the Chromium-based Microsoft Edge WebView2 engine. Low memory use is the primary goal.

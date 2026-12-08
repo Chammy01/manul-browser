@@ -1,6 +1,6 @@
 # Manul promo video
 
-A 34-second v0.1.0 promo: a silent 1920x1080 30 fps H.264 MP4, a poster frame, and a quiet UI
+A 34-second promo (no version shown or spoken, so it stays valid across releases): a silent 1920x1080 30 fps H.264 MP4, a poster frame, and a quiet UI
 sound-effects bed. The voiceover and the final mux happen outside this folder.
 
 - `scene.html`: the whole animation as one self-contained page. Every visual is a pure function of
