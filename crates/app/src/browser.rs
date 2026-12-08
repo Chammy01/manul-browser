@@ -49,7 +49,10 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -364,6 +367,8 @@ pub struct Browser {
     save_timer: Timer,
     sleep_timer: Timer,
     closed: bool,
+    /// Raised each time this window gains focus (see `next_focus_stamp`).
+    focus_stamp: Rc<Cell<u64>>,
     // ---- M3 worker state ----
     pages: pages::PagesState,
     palette: palette::PaletteState,
@@ -466,6 +471,7 @@ impl Browser {
                 save_timer: Timer::default(),
                 sleep_timer: Timer::default(),
                 closed: false,
+                focus_stamp: Rc::new(Cell::new(next_focus_stamp())),
                 pages: pages::PagesState::default(),
                 palette: palette::PaletteState::default(),
                 site,
@@ -587,8 +593,10 @@ impl Browser {
         });
 
         let dispatcher = self.dispatch.clone();
+        let focus_stamp = self.focus_stamp.clone();
         window.window().on_winit_window_event(move |window, event| {
             match event {
+                WindowEvent::Focused(true) => focus_stamp.set(next_focus_stamp()),
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                     dispatcher.send(Action::DismissShieldsPanel);
                     dispatcher.send(Action::SyncWindow);
@@ -872,6 +880,16 @@ impl Browser {
             }
         }
         Ok(())
+    }
+
+    /// True once the user closed this window (hidden, WebViews destroyed).
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    /// Larger = focused more recently (default-browser launch targeting).
+    pub(crate) fn focus_stamp(&self) -> u64 {
+        self.focus_stamp.get()
     }
 
     /// Save this window's session and pending stats before the app exits
@@ -1634,6 +1652,12 @@ fn focus_chrome(window: &slint::Window) {
     if let Some(hwnd) = window_hwnd(window) {
         let _ = unsafe { SetFocus(Some(hwnd)) };
     }
+}
+
+/// Monotonic focus counter shared by every window of the process.
+fn next_focus_stamp() -> u64 {
+    static FOCUS_SEQ: AtomicU64 = AtomicU64::new(1);
+    FOCUS_SEQ.fetch_add(1, Ordering::Relaxed)
 }
 
 pub(crate) fn window_hwnd(window: &slint::Window) -> Option<HWND> {

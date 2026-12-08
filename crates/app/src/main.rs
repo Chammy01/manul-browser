@@ -31,8 +31,10 @@ use browser::{Browser, Shared, WindowKind};
 static BENCH_LOW_MEMORY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 static BENCH_HYDRATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
-/// All windows (M4: one normal window plus any private windows). The event
-/// loop ends when the last window is hidden.
+/// All windows (M4: one normal window plus any private windows; v0.1.5: a
+/// launch reopens a Normal window if only private ones are left). Closed
+/// windows stay in the list, hidden. The event loop ends when the last window
+/// is hidden.
 struct App {
     shared: Rc<Shared>,
     windows: RefCell<Vec<AppWindowEntry>>,
@@ -105,21 +107,41 @@ impl App {
         for rejected in &launch.rejected {
             eprintln!("Manul: ignored argument: {rejected}");
         }
-        let index = if launch.private {
-            if let Err(error) = self.open_window(WindowKind::Private) {
-                eprintln!("Manul: private window failed: {error}");
-                return;
-            }
-            self.windows.borrow().len() - 1
-        } else {
-            match self
-                .windows
-                .borrow()
-                .iter()
-                .position(|entry| entry.kind == WindowKind::Normal)
-            {
-                Some(index) => index,
-                None => return,
+        let slots: Vec<_> = self
+            .windows
+            .borrow()
+            .iter()
+            .map(|entry| {
+                // A window still attaching (or busy) counts as open, never focused.
+                let (open, focus_stamp) = entry
+                    .browser
+                    .borrow()
+                    .as_ref()
+                    .and_then(|browser| {
+                        let browser = browser.try_borrow().ok()?;
+                        Some((!browser.is_closed(), browser.focus_stamp()))
+                    })
+                    .unwrap_or((true, 0));
+                launch::WindowSlot {
+                    private: entry.kind.is_private(),
+                    open,
+                    focus_stamp,
+                }
+            })
+            .collect();
+        let index = match launch::launch_target(&slots, launch.private) {
+            launch::LaunchTarget::Existing(index) => index,
+            target => {
+                let kind = if target == launch::LaunchTarget::OpenPrivate {
+                    WindowKind::Private
+                } else {
+                    WindowKind::Normal
+                };
+                if let Err(error) = self.open_window(kind) {
+                    eprintln!("Manul: opening a window for the launch failed: {error}");
+                    return;
+                }
+                self.windows.borrow().len() - 1
             }
         };
         self.apply_launch_when_ready(index, launch.urls, focus, 500);

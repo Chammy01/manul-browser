@@ -99,9 +99,112 @@ fn accept_file(path: &Path) -> Option<String> {
     Url::from_file_path(&absolute).ok().map(Into::into)
 }
 
+/// One window as seen by launch routing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowSlot {
+    pub private: bool,
+    /// False once the user closed it (the entry stays, hidden, WebViews gone).
+    /// A window still attaching counts as open.
+    pub open: bool,
+    /// Larger = focused more recently; 0 = never focused yet.
+    pub focus_stamp: u64,
+}
+
+/// Where a launch's URLs go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchTarget {
+    /// An open Normal window (index into the window list).
+    Existing(usize),
+    /// No open Normal window: open one (it follows the Startup setting).
+    OpenNormal,
+    /// `--private`: always a new Private window.
+    OpenPrivate,
+}
+
+/// Pick the window for a launch: the most recently focused open Normal window
+/// (ties: the earliest), else a new Normal window. Private windows never
+/// receive non-private launches, even an empty one (icon click).
+pub fn launch_target(windows: &[WindowSlot], private: bool) -> LaunchTarget {
+    if private {
+        return LaunchTarget::OpenPrivate;
+    }
+    windows
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| !slot.private && slot.open)
+        .max_by_key(|(index, slot)| (slot.focus_stamp, std::cmp::Reverse(*index)))
+        .map_or(LaunchTarget::OpenNormal, |(index, _)| {
+            LaunchTarget::Existing(index)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn slot(private: bool, open: bool, focus_stamp: u64) -> WindowSlot {
+        WindowSlot {
+            private,
+            open,
+            focus_stamp,
+        }
+    }
+
+    #[test]
+    fn launch_target_opens_a_normal_window_when_none_is_open() {
+        assert_eq!(launch_target(&[], false), LaunchTarget::OpenNormal);
+        // Only a Private window (the Normal one was never there).
+        assert_eq!(
+            launch_target(&[slot(true, true, 9)], false),
+            LaunchTarget::OpenNormal
+        );
+        // Normal closed, Private still open: the closed window must not be used.
+        assert_eq!(
+            launch_target(&[slot(false, false, 5), slot(true, true, 9)], false),
+            LaunchTarget::OpenNormal
+        );
+    }
+
+    #[test]
+    fn launch_target_prefers_the_most_recently_focused_open_normal_window() {
+        let windows = [
+            slot(false, true, 3),
+            slot(true, true, 99),
+            slot(false, true, 7),
+            slot(false, false, 50),
+        ];
+        assert_eq!(launch_target(&windows, false), LaunchTarget::Existing(2));
+        // Closed first Normal, reopened one later in the list.
+        let windows = [
+            slot(false, false, 8),
+            slot(true, true, 9),
+            slot(false, true, 0),
+        ];
+        assert_eq!(launch_target(&windows, false), LaunchTarget::Existing(2));
+    }
+
+    #[test]
+    fn launch_target_uses_a_window_that_is_still_attaching() {
+        // Startup: the first Normal window exists but has no browser yet.
+        assert_eq!(
+            launch_target(&[slot(false, true, 0)], false),
+            LaunchTarget::Existing(0)
+        );
+        // Equal stamps: the earliest window wins.
+        assert_eq!(
+            launch_target(&[slot(false, true, 0), slot(false, true, 0)], false),
+            LaunchTarget::Existing(0)
+        );
+    }
+
+    #[test]
+    fn launch_target_private_always_opens_a_private_window() {
+        assert_eq!(
+            launch_target(&[slot(false, true, 1)], true),
+            LaunchTarget::OpenPrivate
+        );
+        assert_eq!(launch_target(&[], true), LaunchTarget::OpenPrivate);
+    }
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
