@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 168 512 344' width='512' height='344'%3E%3Cpath d='M0 512L0 350C10 332 22 316 33 303C24 280 22 262 23 244C24 210 38 186 62 179C90 172 125 186 147 197C175 182 215 170 256 170C297 170 337 182 365 197C387 186 422 172 450 179C474 186 488 210 489 244C490 262 488 280 479 303C490 316 502 332 512 350L512 512Z' fill='%234C586B'/%3E%3Cpath d='M0 375C25 358 55 344 77 336C87 332 95 336 95 345C96 351 92 355 86 358C60 372 24 405 0 450Z' fill='%23111520'/%3E%3Cpath d='M512 375C487 358 457 344 435 336C425 332 417 336 417 345C416 351 420 355 426 358C452 372 488 405 512 450Z' fill='%23111520'/%3E%3Cpath d='M111.56 287.8L221 298.06Q228.98 299.2 226.7 307.18C218.72 333.4 195.92 353.92 164 353.92C132.08 353.92 109.28 326.56 101.3 300.34Q99.02 288.94 111.56 287.8Z' fill='%23FFFFFF'/%3E%3Cpath d='M400.44 287.8L291 298.06Q283.02 299.2 285.3 307.18C293.28 333.4 316.08 353.92 348 353.92C379.92 353.92 402.72 326.56 410.7 300.34Q412.98 288.94 400.44 287.8Z' fill='%23FFFFFF'/%3E%3Cpath d='M153.74 292.02L197.06 295.78C197.06 312.88 187.94 325.42 175.4 325.42C162.86 325.42 153.74 312.88 153.74 292.02Z' fill='%23111520'/%3E%3Cpath d='M358.26 292.02L314.94 295.78C314.94 312.88 324.06 325.42 336.6 325.42C349.14 325.42 358.26 312.88 358.26 292.02Z' fill='%23111520'/%3E%3Cpath d='M297 275C299.3 260.05 308.5 250.85 316.55 247.4' fill='none' stroke='%23111520' stroke-width='30' stroke-linecap='round'/%3E%3Cpath d='M229.16 344.2C227.94 335.66 236.48 332 245.02 332L266.98 332C275.52 332 284.06 335.66 282.84 344.2C281.62 353.96 270.64 362.5 263.32 367.38L248.68 367.38C241.36 362.5 230.38 353.96 229.16 344.2Z' fill='%23111520'/%3E%3Cpath d='M245 364H267V384H245Z' fill='%23111520'/%3E%3Cpath d='M232 406L256 384L280 406' fill='none' stroke='%23111520' stroke-width='22' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/pages.css">
+  <link rel="stylesheet" href="/privacy.css">
+  <script defer src="/pages.js"></script>
+  <script defer src="/privacy.js"></script>
+</head>
+<body data-page="privacy">
+    <main class="viewport" id="viewport">
+      <div class="privacy-shell">
+        <!-- Left Sidebar -->
+        <aside class="privacy-sidebar" aria-label="Privacy sections">
+          <div class="page-heading">
+            <span class="page-heading-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </span>
+            <h1>Privacy</h1>
+          </div>
+
+          <div class="sidebar-nav" role="navigation" aria-label="Jump to section">
+            <button class="nav-btn active" type="button" data-target="section-containers">
+              <span class="nav-btn-left">
+                <span class="nav-btn-icon">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                </span>
+                Containers
+              </span>
+              <span class="nav-count" id="sidebarContainerCount">0</span>
+            </button>
+
+            <button class="nav-btn" type="button" data-target="section-doh">
+              <span class="nav-btn-left">
+                <span class="nav-btn-icon">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="3.6" y1="9" x2="20.4" y2="9"/><line x1="3.6" y1="15" x2="20.4" y2="15"/><path d="M11.5 3a17 17 0 0 0 0 18"/><path d="M12.5 3a17 17 0 0 1 0 18"/></svg>
+                </span>
+                DNS over HTTPS
+              </span>
+            </button>
+
+            <button class="nav-btn" type="button" data-target="section-cookies">
+              <span class="nav-btn-left">
+                <span class="nav-btn-icon">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><circle cx="8.5" cy="11.5" r="1"/><circle cx="15" cy="15.5" r="1"/><circle cx="10.5" cy="16.5" r="1"/></svg>
+                </span>
+                Cookie auto-delete
+              </span>
+            </button>
+
+            <button class="nav-btn" type="button" data-target="section-fingerprint">
+              <span class="nav-btn-left">
+                <span class="nav-btn-icon">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
+                </span>
+                Fingerprint protection
+              </span>
+            </button>
+          </div>
+
+          <div class="sidebar-divider"></div>
+
+          <div class="privacy-note">
+            <div class="privacy-note-title">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              Zero telemetry
+            </div>
+            <p>Privacy preferences are enforced locally in Manul and never synced or shared with external servers.</p>
+          </div>
+        </aside>
+
+        <!-- Main Column -->
+        <div class="privacy-main">
+          <!-- ==================== 1. CONTAINERS ==================== -->
+          <section class="settings-card" id="section-containers" aria-labelledby="heading-containers">
+            <div class="card-header">
+              <div class="card-header-text">
+                <h2 class="card-title" id="heading-containers">Containers</h2>
+                <p class="card-subtitle">Isolated cookie and storage jars keep sessions separated by context</p>
+              </div>
+              <button class="btn-accent" type="button" id="newContainerBtn">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                New container
+              </button>
+            </div>
+            <div class="card-body">
+              <ul class="container-list" id="containerList"></ul>
+            </div>
+          </section>
+
+          <!-- ==================== 2. DNS OVER HTTPS ==================== -->
+          <section class="settings-card" id="section-doh" aria-labelledby="heading-doh">
+            <div class="card-header">
+              <div class="card-header-text">
+                <h2 class="card-title" id="heading-doh">DNS over HTTPS</h2>
+                <p class="card-subtitle">Encrypt domain lookups over HTTPS to prevent local network snooping</p>
+              </div>
+            </div>
+            <div class="card-body">
+              <p class="dns-info">Manul can't set DNS over HTTPS itself yet. Turn on Windows 11's encrypted DNS: Settings &rsaquo; Network &amp; internet &rsaquo; (Wi-Fi or Ethernet) &rsaquo; Hardware properties &rsaquo; DNS server assignment &rsaquo; Edit &rsaquo; DNS over HTTPS: On.</p>
+            </div>
+          </section>
+
+          <!-- ==================== 3. COOKIE AUTO-DELETE ==================== -->
+          <section class="settings-card" id="section-cookies" aria-labelledby="heading-cookies">
+            <div class="card-header">
+              <div class="card-header-text">
+                <h2 class="card-title" id="heading-cookies">Cookie auto-delete</h2>
+                <p class="card-subtitle">Automatically clear cookies, localStorage, and IndexedDB when tabs close</p>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <label class="setting-label" for="cookieAutoDeleteToggle">Delete a site's cookies and storage after its last tab closes</label>
+                  <span class="setting-desc">Applies across all containers except sites listed below</span>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="cookieAutoDeleteToggle" />
+                  <span class="toggle-track"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <label class="setting-label" for="cookieDelaySelect">Cleanup delay</label>
+                  <span class="setting-desc">Wait before removing data in case you reopen the tab</span>
+                </div>
+                <select class="range-select" id="cookieDelaySelect">
+                  <option value="immediate">Immediately</option>
+                  <option value="1m" selected>1 minute</option>
+                  <option value="15m">15 minutes</option>
+                </select>
+              </div>
+
+              <div class="site-subsection">
+                <div class="subsection-head">
+                  <span class="subsection-title">Kept sites</span>
+                  <span class="subsection-count" id="keptSitesCount">0 sites</span>
+                </div>
+
+                <ul class="site-list" id="keptSitesList"></ul>
+
+                <form class="add-site-form" id="addKeptSiteForm">
+                  <input
+                    type="text"
+                    class="text-input"
+                    id="keptSiteInput"
+                    placeholder="Add site (e.g. docs.rs)"
+                    aria-label="Add kept site domain"
+                    spellcheck="false"
+                  />
+                  <button class="btn-ghost" type="submit">Add site</button>
+                </form>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== 4. FINGERPRINT PROTECTION ==================== -->
+          <section class="settings-card" id="section-fingerprint" aria-labelledby="heading-fingerprint">
+            <div class="card-header">
+              <div class="card-header-text">
+                <h2 class="card-title" id="heading-fingerprint">Fingerprint protection</h2>
+                <p class="card-subtitle">Prevent scripts from building a unique hardware or browser profile</p>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <label class="setting-label" for="fingerprintToggle">Randomize canvas, WebGL, audio and hardware fingerprints per site</label>
+                  <span class="setting-desc">Generates a deterministic per-origin noise seed for each session</span>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="fingerprintToggle" checked />
+                  <span class="toggle-track"></span>
+                </label>
+              </div>
+
+              <div class="site-subsection">
+                <div class="subsection-head">
+                  <span class="subsection-title">Sites with protection off</span>
+                  <span class="subsection-count" id="fpExceptionsCount">0 sites</span>
+                </div>
+
+                <ul class="site-list" id="fpExceptionsList"></ul>
+
+                <form class="add-site-form" id="addFpExceptionForm">
+                  <input
+                    type="text"
+                    class="text-input"
+                    id="fpExceptionInput"
+                    placeholder="Add site exception (e.g. photopea.com)"
+                    aria-label="Add fingerprint exception domain"
+                    spellcheck="false"
+                  />
+                  <button class="btn-ghost" type="submit">Add site</button>
+                </form>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+  <!-- ==================== CONTAINER MODAL (New / Rename / Color) ==================== -->
+  <div class="modal-backdrop" id="containerModal" role="dialog" aria-modal="true" aria-labelledby="containerModalTitle">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 class="modal-title" id="containerModalTitle">New container</h2>
+        <button class="modal-close" type="button" id="closeContainerModal" aria-label="Close dialog">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <form id="containerModalForm">
+        <div class="modal-body">
+          <div class="field-group" id="modalNameGroup">
+            <label class="field-label" for="containerNameInput">Container name</label>
+            <input
+              type="text"
+              class="text-input"
+              id="containerNameInput"
+              placeholder="e.g. Travel, Side Project"
+              maxlength="80"
+              required
+            />
+          </div>
+
+          <div class="field-group" id="modalColorGroup">
+            <span class="field-label">Color</span>
+            <div class="color-swatches" id="colorSwatches">
+              <button type="button" class="color-swatch selected" data-color="#34C7B6" style="background: #34C7B6;" aria-label="Teal"></button>
+              <button type="button" class="color-swatch" data-color="#7CB7FF" style="background: #7CB7FF;" aria-label="Blue"></button>
+              <button type="button" class="color-swatch" data-color="#BDA0FF" style="background: #BDA0FF;" aria-label="Lavender"></button>
+              <button type="button" class="color-swatch" data-color="#2D5B8A" style="background: #2D5B8A;" aria-label="Deep Blue"></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button class="btn-ghost" type="button" id="cancelContainerModal">Cancel</button>
+          <button class="btn-primary-gradient" type="submit" id="saveContainerModal">Create container</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path class="toast-check" d="M5 12l5 5L20 7"/>
+      <g class="toast-alert"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3.5v.01"/></g>
+    </svg>
+    <span id="toastText"></span>
+  </div>
+
+</body>
+</html>

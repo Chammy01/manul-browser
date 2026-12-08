@@ -1,0 +1,113 @@
+import { Icon, Glyph } from "icons.slint";
+import { Motion } from "motion.slint";
+
+struct TabMenuRow { id: string, label: string, glyph: string, enabled: bool }
+
+export component TabMenu inherits Window {
+    title: "Manul Tab Menu";
+    no-frame: true;
+    width: 236px;
+    height: root.pinned ? 251px : root.grouped ? 326px : 294px;
+    background: transparent;
+    default-font-family: "Inter";
+    in property <bool> private-window;
+    in property <bool> pinned;
+    in property <bool> muted;
+    in property <bool> can-sleep;
+    in property <bool> grouped;
+    in property <bool> open;
+    callback activated(string);
+    callback dismiss();
+
+    private property <[TabMenuRow]> rows: [
+        { id: "reload", label: "Reload", glyph: Glyph.reload, enabled: true },
+        { id: "duplicate", label: "Duplicate", glyph: Glyph.restore, enabled: true },
+        { id: "pin", label: root.pinned ? "Unpin tab" : "Pin tab", glyph: "M15 3L21 9L17 10L14 14V18L11 17L4 24L9 15L6 12H10L14 7Z", enabled: true },
+        { id: "mute", label: root.muted ? "Unmute tab" : "Mute tab", glyph: "M3 9H7L12 4V20L7 15H3ZM16 8Q20 12 16 16", enabled: true },
+        { id: "sleep", label: "Sleep tab", glyph: "M20 15A9 9 0 0 1 9 4A9 9 0 1 0 20 15Z", enabled: root.can-sleep },
+        { id: "close", label: "Close", glyph: Glyph.close, enabled: true },
+        { id: "close-others", label: "Close other tabs", glyph: Glyph.tab, enabled: true },
+        { id: "group", label: "Add tab to new group", glyph: Glyph.plus, enabled: !root.pinned },
+        { id: "ungroup", label: "Remove from group", glyph: Glyph.minus, enabled: root.grouped }
+    ];
+    private property <int> row-count: root.pinned ? 7 : root.grouped ? 9 : 8;
+    private property <int> selected: -1;
+    public function focus-menu() {
+        root.selected = -1;
+        keys.focus();
+    }
+    function step(forward: bool) {
+        let next = mod(root.selected + (forward ? 1 : root.row-count - 1) + root.row-count, root.row-count);
+        root.selected = next == 4 && !root.can-sleep ? (forward ? 5 : 3) : next;
+    }
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { root.dismiss(); return accept; }
+            if (event.text == Key.DownArrow || (event.text == Key.Tab && !event.modifiers.shift)) {
+                root.step(true); return accept;
+            }
+            if (event.text == Key.UpArrow || event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift)) {
+                if (root.selected < 0) { root.selected = 0; }
+                root.step(false); return accept;
+            }
+            if (event.text == Key.Home) { root.selected = 0; return accept; }
+            if (event.text == Key.End) { root.selected = root.row-count - 1; return accept; }
+            if (event.text == Key.Return || event.text == " ") {
+                if (root.selected >= 0 && root.rows[root.selected].enabled) {
+                    root.activated(root.rows[root.selected].id);
+                }
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle {
+            y: root.open ? 0px : -3px;
+            width: parent.width;
+            height: parent.height;
+            opacity: root.open ? 1 : 0;
+            animate opacity, y { duration: Motion.quick; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #262330;
+            background: @linear-gradient(180deg, #131119, #0f0d15);
+            Rectangle {
+                x: 10px;
+                y: 173px;
+                width: parent.width - 20px;
+                height: 1px;
+                background: #24212b;
+            }
+            // Group rows (index >= 7) get their own hairline, like the M6 menu.
+            if root.row-count > 7: Rectangle {
+                x: 10px;
+                y: 248px;
+                width: parent.width - 20px;
+                height: 1px;
+                background: #24212b;
+            }
+            for row[index] in root.rows: Rectangle {
+                x: 8px;
+                y: 8px + index * 32px + (index >= 5 ? 11px : 0px) + (index >= 7 ? 11px : 0px);
+                visible: index < root.row-count;
+                width: parent.width - 16px;
+                height: 32px;
+                border-radius: 7px;
+                background: root.selected == index ? #1b1822 : transparent;
+                opacity: row.enabled ? 1 : 0.45;
+                accessible-role: button;
+                accessible-label: row.label;
+                accessible-enabled: row.enabled;
+                accessible-action-default => { if (row.enabled) { root.activated(row.id); } }
+                Icon { x: 10px; y: 8px; icon-size: 15px; commands: row.glyph; ink: #828286; }
+                Text { x: 35px; height: parent.height; text: row.label; font-size: 13px; color: #dddddd; vertical-alignment: center; }
+                TouchArea {
+                    enabled: row.enabled;
+                    mouse-cursor: pointer;
+                    changed has-hover => { if (self.has-hover) { root.selected = index; } }
+                    clicked => { root.activated(row.id); }
+                }
+            }
+        }
+    }
+}

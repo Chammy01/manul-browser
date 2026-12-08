@@ -1,0 +1,12 @@
+// M8: motion tokens (DESIGN.md "Motion"). CONTRACT (Lead): names frozen;
+// W1 sets `reduced` from SPI_GETCLIENTAREAANIMATION. The curve is the house
+// ease-out cubic-bezier(0.16, 1, 0.3, 1), written inline at each use.
+export global Motion {
+    in property <bool> reduced;
+    // Popup content, strip content, tab close.
+    out property <duration> quick: root.reduced ? 0ms : 120ms;
+    // Tab open, reorder.
+    out property <duration> settle: root.reduced ? 0ms : 140ms;
+    // Load bar steps and fade.
+    out property <duration> progress: root.reduced ? 0ms : 160ms;
+}

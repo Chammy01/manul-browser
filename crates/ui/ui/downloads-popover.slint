@@ -1,0 +1,195 @@
+import { Motion } from "motion.slint";
+import { LineEdit } from "std-widgets.slint";
+import { Icon, Glyph } from "icons.slint";
+
+component DownloadButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> link;
+    callback clicked();
+    height: 28px;
+    min-width: title.preferred-width + 12px;
+    border-radius: 7px;
+    background: area.has-hover ? #1b1822 : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    title := Text {
+        text: root.label;
+        color: root.link ? #7cb7ff : #dddddd;
+        font-size: 12px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    area := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+export component DownloadsPopover inherits Window {
+    title: "Manul Downloads";
+    no-frame: true;
+    width: 372px;
+    height: 88px + root.names.length * 58px + (root.hash-open && root.hash-row >= 0 ? root.hash-height : 0px);
+    background: transparent;
+    default-font-family: "Inter";
+    in property <bool> private-window;
+    in property <bool> open;
+    in property <[string]> names;
+    in property <[string]> statuses;
+    in property <[string]> actions;
+    in property <[float]> progress;
+    in property <bool> hash-open;
+    /// Row that owns the open SHA-256 panel (-1 = none).
+    in property <int> hash-row: -1;
+    in property <string> hash-value;
+    in property <bool> hash-ready;
+    in property <string> verify-result;
+    in property <bool> verify-match;
+    callback row-action(int, string);
+    callback verify(string);
+    callback all();
+    callback dismiss();
+    private property <length> hash-height: root.verify-result == "" ? 84px : 102px;
+
+    forward-focus: keys;
+    public function focus-panel() { keys.focus(); }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { root.dismiss(); return accept; }
+            return reject;
+        }
+    }
+    Rectangle {
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: #262330;
+        background: @linear-gradient(180deg, #131119, #0f0d15);
+        VerticalLayout {
+            y: root.open ? 0px : 3px;
+            opacity: root.open ? 1 : 0;
+            animate y, opacity { duration: Motion.quick; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+            padding-left: 12px;
+            padding-right: 8px;
+            padding-top: 8px;
+            padding-bottom: 10px;
+            alignment: start;
+            HorizontalLayout {
+                height: 36px;
+                Text { text: "Downloads"; font-size: 15px; font-weight: 600; color: #f7f7f7; vertical-alignment: center; horizontal-stretch: 1; }
+                if !root.private-window: DownloadButton { label: "All downloads"; link: true; clicked => { root.all(); } }
+            }
+            for name[index] in root.names: VerticalLayout {
+                Rectangle {
+                    height: 58px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        // State tile: running, paused, done, failed, cancelled.
+                        Rectangle {
+                            width: 28px;
+                            height: 28px;
+                            y: 15px;
+                            background: root.actions[index] == "Retry" ? #ff94941a : root.actions[index] == "SHA-256" ? #34c7b61a : #1b1822;
+                            border-radius: 7px;
+                            Icon {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                icon-size: 15px;
+                                commands: root.actions[index] == "Pause" ? Glyph.download
+                                    : root.actions[index] == "Resume" ? Glyph.pause
+                                    : root.actions[index] == "Retry" ? Glyph.alert
+                                    : root.actions[index] == "SHA-256" ? Glyph.check
+                                    : Glyph.close;
+                                ink: root.actions[index] == "Pause" ? #7cb7ff
+                                    : root.actions[index] == "Retry" ? #ff9494
+                                    : root.actions[index] == "SHA-256" ? #34c7b6
+                                    : #828286;
+                            }
+                        }
+                        VerticalLayout {
+                            padding-top: 10px;
+                            padding-bottom: 8px;
+                            spacing: 4px;
+                            horizontal-stretch: 1;
+                            Text { text: name; font-size: 13px; font-weight: 500; color: #f7f7f7; overflow: elide; }
+                            Text {
+                                text: root.statuses[index];
+                                font-size: 11.5px;
+                                color: root.actions[index] == "Retry" ? #ff9494 : #828286;
+                                overflow: elide;
+                            }
+                            if root.progress[index] >= 0: Rectangle {
+                                height: 4px;
+                                background: #24212b;
+                                border-radius: 2px;
+                                Rectangle {
+                                    x: 0;
+                                    width: parent.width * root.progress[index];
+                                    background: root.actions[index] == "Resume" ? #828286 : #34c7b6;
+                                    border-radius: 2px;
+                                }
+                            }
+                        }
+                        if root.actions[index] != "": DownloadButton { y: 15px; label: root.actions[index]; clicked => { root.row-action(index, self.label); } }
+                        if root.actions[index] == "Pause" || root.actions[index] == "Resume": DownloadButton { y: 15px; label: "Cancel"; clicked => { root.row-action(index, self.label); } }
+                        if root.actions[index] == "SHA-256": DownloadButton { y: 15px; label: "Show in folder"; clicked => { root.row-action(index, self.label); } }
+                    }
+                }
+                // SHA-256 opens inline under the row that asked for it.
+                if root.hash-open && root.hash-row == index: Rectangle {
+                    height: root.hash-height;
+                    Rectangle {
+                        x: 36px;
+                        y: 0px;
+                        width: parent.width - 40px;
+                        height: parent.height - 8px;
+                        border-radius: 7px;
+                        border-width: 1px;
+                        border-color: #24212b;
+                        background: #09080b;
+                        VerticalLayout {
+                            padding: 6px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                height: 30px;
+                                // The full digest, wrapped over two lines and selectable.
+                                digest := TextInput {
+                                    text: root.hash-value;
+                                    read-only: true;
+                                    wrap: word-wrap;
+                                    font-family: "Cascadia Mono";
+                                    font-size: 10.5px;
+                                    color: #dddddd;
+                                    selection-background-color: #34c7b647;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                if root.hash-ready: DownloadButton {
+                                    label: "Copy";
+                                    clicked => { digest.select-all(); digest.copy(); digest.clear-selection(); }
+                                }
+                            }
+                            LineEdit {
+                                height: 28px;
+                                enabled: root.hash-ready;
+                                placeholder-text: "Paste expected SHA-256";
+                                edited(value) => { root.verify(value); }
+                            }
+                            if root.verify-result != "": Text {
+                                text: root.verify-result;
+                                color: root.verify-match ? #34c7b6 : #ff9494;
+                                font-size: 11.5px;
+                            }
+                        }
+                    }
+                }
+            }
+            Text {
+                height: 34px;
+                text: "Paused downloads end when Manul closes. Retry resumes where the server allows it.";
+                color: #828286;
+                font-size: 11px;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

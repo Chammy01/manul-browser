@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>History</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 168 512 344' width='512' height='344'%3E%3Cpath d='M0 512L0 350C10 332 22 316 33 303C24 280 22 262 23 244C24 210 38 186 62 179C90 172 125 186 147 197C175 182 215 170 256 170C297 170 337 182 365 197C387 186 422 172 450 179C474 186 488 210 489 244C490 262 488 280 479 303C490 316 502 332 512 350L512 512Z' fill='%234C586B'/%3E%3Cpath d='M0 375C25 358 55 344 77 336C87 332 95 336 95 345C96 351 92 355 86 358C60 372 24 405 0 450Z' fill='%23111520'/%3E%3Cpath d='M512 375C487 358 457 344 435 336C425 332 417 336 417 345C416 351 420 355 426 358C452 372 488 405 512 450Z' fill='%23111520'/%3E%3Cpath d='M111.56 287.8L221 298.06Q228.98 299.2 226.7 307.18C218.72 333.4 195.92 353.92 164 353.92C132.08 353.92 109.28 326.56 101.3 300.34Q99.02 288.94 111.56 287.8Z' fill='%23FFFFFF'/%3E%3Cpath d='M400.44 287.8L291 298.06Q283.02 299.2 285.3 307.18C293.28 333.4 316.08 353.92 348 353.92C379.92 353.92 402.72 326.56 410.7 300.34Q412.98 288.94 400.44 287.8Z' fill='%23FFFFFF'/%3E%3Cpath d='M153.74 292.02L197.06 295.78C197.06 312.88 187.94 325.42 175.4 325.42C162.86 325.42 153.74 312.88 153.74 292.02Z' fill='%23111520'/%3E%3Cpath d='M358.26 292.02L314.94 295.78C314.94 312.88 324.06 325.42 336.6 325.42C349.14 325.42 358.26 312.88 358.26 292.02Z' fill='%23111520'/%3E%3Cpath d='M297 275C299.3 260.05 308.5 250.85 316.55 247.4' fill='none' stroke='%23111520' stroke-width='30' stroke-linecap='round'/%3E%3Cpath d='M229.16 344.2C227.94 335.66 236.48 332 245.02 332L266.98 332C275.52 332 284.06 335.66 282.84 344.2C281.62 353.96 270.64 362.5 263.32 367.38L248.68 367.38C241.36 362.5 230.38 353.96 229.16 344.2Z' fill='%23111520'/%3E%3Cpath d='M245 364H267V384H245Z' fill='%23111520'/%3E%3Cpath d='M232 406L256 384L280 406' fill='none' stroke='%23111520' stroke-width='22' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/history.css">
+  <link rel="stylesheet" href="/pages.css">
+  <script defer src="/pages.js"></script>
+  <script defer src="/history.js"></script>
+</head>
+<body data-page="history">
+    <main class="viewport">
+      <div class="history-shell">
+        <!-- Left Sidebar -->
+        <aside class="history-sidebar" aria-label="History filters and actions">
+          <div class="page-heading">
+            <span class="page-heading-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+            </span>
+            <h1>History</h1>
+          </div>
+
+          <div class="sidebar-nav" role="navigation" aria-label="Filter by date">
+            <button class="filter-btn active" type="button" data-filter="all">
+              <span class="filter-btn-left">
+                <span class="filter-btn-icon">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                </span>
+                All History
+              </span>
+              <span class="filter-count" id="count-all">0</span>
+            </button>
+
+            <button class="filter-btn" type="button" data-filter="today">
+              <span class="filter-btn-left">
+                <span class="filter-btn-icon">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/></svg>
+                </span>
+                Today
+              </span>
+              <span class="filter-count" id="count-today">0</span>
+            </button>
+
+            <button class="filter-btn" type="button" data-filter="yesterday">
+              <span class="filter-btn-left">
+                <span class="filter-btn-icon">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                </span>
+                Yesterday
+              </span>
+              <span class="filter-count" id="count-yesterday">0</span>
+            </button>
+
+            <button class="filter-btn" type="button" data-filter="earlier">
+              <span class="filter-btn-left">
+                <span class="filter-btn-icon">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                </span>
+                Earlier
+              </span>
+              <span class="filter-count" id="count-earlier">0</span>
+            </button>
+          </div>
+
+          <div class="sidebar-divider"></div>
+
+          <button class="clear-data-btn" type="button" id="openClearModal">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+            Clear browsing data…
+          </button>
+
+          <div class="privacy-note">
+            <div class="privacy-note-title">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              Stored locally on this PC
+            </div>
+            <p>Your browsing history stays on your Windows 11 device and is never synced or sent to third-party servers.</p>
+          </div>
+        </aside>
+
+        <!-- Main Column -->
+        <section class="history-main" aria-label="Browsing history entries">
+          <div class="history-controls">
+            <div class="search-box">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input
+                type="text"
+                id="historySearch"
+                placeholder="Search history by title or domain…"
+                aria-label="Search history"
+              />
+              <button class="search-clear" type="button" id="searchClear" aria-label="Clear search">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Selection Action Bar -->
+          <div class="selection-bar" id="selectionBar" role="region" aria-label="Selected history actions">
+            <div class="selection-info">
+              <span class="selection-badge" id="selectedCount">0</span>
+              <span>entries selected</span>
+            </div>
+            <div class="selection-actions">
+              <button class="btn-ghost" type="button" id="cancelSelection">Cancel</button>
+              <button class="btn-danger" type="button" id="deleteSelected">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+                Delete selected
+              </button>
+            </div>
+          </div>
+
+          <!-- Grouped History List -->
+          <div class="day-groups" id="dayGroups"></div>
+          <button class="btn-ghost" id="loadMore" type="button" hidden>Load more</button>
+
+          <!-- Empty State -->
+          <div class="empty-state" id="emptyState">
+            <div class="empty-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+            </div>
+            <h3 id="emptyTitle">No history entries found</h3>
+            <p id="emptyDesc">Try a different search term, or switch back to All History.</p>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- ==================== CLEAR BROWSING DATA MODAL ==================== -->
+  <div class="modal-backdrop" id="clearModal" role="dialog" aria-modal="true" aria-labelledby="clearModalTitle">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 class="modal-title" id="clearModalTitle">Clear browsing data</h2>
+        <button class="modal-close" type="button" id="closeClearModal" aria-label="Close dialog">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="field-group">
+          <label class="field-label" for="timeRangeSelect">Time range</label>
+          <select class="range-select" id="timeRangeSelect">
+            <option value="hour">Last hour</option>
+            <option value="today" selected>Last 24 hours</option>
+            <option value="week">Last 7 days</option>
+            <option value="all">All time</option>
+          </select>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Data to remove</span>
+          <div class="data-options">
+            <label class="data-option">
+              <input type="checkbox" class="row-check" id="optHistory" checked />
+              <span class="data-option-text">
+                <span class="data-option-title">Browsing history</span>
+                <span class="data-option-sub" id="optHistorySub">Clears visited pages and address bar suggestions</span>
+              </span>
+            </label>
+
+            <label class="data-option">
+              <input type="checkbox" class="row-check" id="optCookies" checked />
+              <span class="data-option-text">
+                <span class="data-option-title">Cookies and site data</span>
+                <span class="data-option-sub">Signs you out of most websites</span>
+              </span>
+            </label>
+
+            <label class="data-option">
+              <input type="checkbox" class="row-check" id="optCache" checked />
+              <span class="data-option-text">
+                <span class="data-option-title">Cached images and files</span>
+                <span class="data-option-sub" id="cacheSize">Calculating disk space?</span>
+              </span>
+            </label>
+
+            <label class="data-option">
+              <input type="checkbox" class="row-check" id="optDownloads" />
+              <span class="data-option-text">
+                <span class="data-option-title">Download history</span>
+                <span class="data-option-sub">Removes the list of downloads, not files on your PC</span>
+              </span>
+            </label>
+            <label class="data-option">
+              <input type="checkbox" class="row-check" id="optStats" />
+              <span class="data-option-text">
+                <span class="data-option-title">Shields statistics (all time)</span>
+              </span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn-ghost" type="button" id="cancelClearModal">Cancel</button>
+        <button class="btn-primary-danger" type="button" id="confirmClearData">Clear data</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path class="toast-check" d="M5 12l5 5L20 7"/>
+      <g class="toast-alert"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3.5v.01"/></g>
+    </svg>
+    <span id="toastText"></span>
+  </div>
+
+</body>
+</html>

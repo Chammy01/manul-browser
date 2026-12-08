@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 168 512 344' width='512' height='344'%3E%3Cpath d='M0 512L0 350C10 332 22 316 33 303C24 280 22 262 23 244C24 210 38 186 62 179C90 172 125 186 147 197C175 182 215 170 256 170C297 170 337 182 365 197C387 186 422 172 450 179C474 186 488 210 489 244C490 262 488 280 479 303C490 316 502 332 512 350L512 512Z' fill='%234C586B'/%3E%3Cpath d='M0 375C25 358 55 344 77 336C87 332 95 336 95 345C96 351 92 355 86 358C60 372 24 405 0 450Z' fill='%23111520'/%3E%3Cpath d='M512 375C487 358 457 344 435 336C425 332 417 336 417 345C416 351 420 355 426 358C452 372 488 405 512 450Z' fill='%23111520'/%3E%3Cpath d='M111.56 287.8L221 298.06Q228.98 299.2 226.7 307.18C218.72 333.4 195.92 353.92 164 353.92C132.08 353.92 109.28 326.56 101.3 300.34Q99.02 288.94 111.56 287.8Z' fill='%23FFFFFF'/%3E%3Cpath d='M400.44 287.8L291 298.06Q283.02 299.2 285.3 307.18C293.28 333.4 316.08 353.92 348 353.92C379.92 353.92 402.72 326.56 410.7 300.34Q412.98 288.94 400.44 287.8Z' fill='%23FFFFFF'/%3E%3Cpath d='M153.74 292.02L197.06 295.78C197.06 312.88 187.94 325.42 175.4 325.42C162.86 325.42 153.74 312.88 153.74 292.02Z' fill='%23111520'/%3E%3Cpath d='M358.26 292.02L314.94 295.78C314.94 312.88 324.06 325.42 336.6 325.42C349.14 325.42 358.26 312.88 358.26 292.02Z' fill='%23111520'/%3E%3Cpath d='M297 275C299.3 260.05 308.5 250.85 316.55 247.4' fill='none' stroke='%23111520' stroke-width='30' stroke-linecap='round'/%3E%3Cpath d='M229.16 344.2C227.94 335.66 236.48 332 245.02 332L266.98 332C275.52 332 284.06 335.66 282.84 344.2C281.62 353.96 270.64 362.5 263.32 367.38L248.68 367.38C241.36 362.5 230.38 353.96 229.16 344.2Z' fill='%23111520'/%3E%3Cpath d='M245 364H267V384H245Z' fill='%23111520'/%3E%3Cpath d='M232 406L256 384L280 406' fill='none' stroke='%23111520' stroke-width='22' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/pages.css">
+  <link rel="stylesheet" href="/settings.css">
+  <script defer src="/pages.js"></script>
+  <script defer src="/settings.js"></script>
+</head>
+<body data-page="settings">
+  <main class="viewport" id="viewport">
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="page-heading">
+          <span class="page-heading-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+          <h1>Settings</h1>
+        </div>
+        <nav class="nav" id="settingsNav" aria-label="Settings sections">
+          <button class="nav-btn active" type="button" data-target="s-startup"><span class="l"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>On startup</span></button>
+          <button class="nav-btn" type="button" data-target="s-search"><span class="l"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search engine</span></button>
+          <button class="nav-btn" type="button" data-target="s-tabs"><span class="l"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Tabs &amp; memory</span></button>
+          <button class="nav-btn" type="button" data-target="s-lists"><span class="l"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>Filter lists</span></button>
+          <button class="nav-btn" type="button" data-target="s-downloads"><span class="l"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>Downloads</span></button>
+          <button class="nav-btn" type="button" data-target="s-about"><span class="l"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01" stroke-width="2"/></svg>About Manul</span></button>
+        </nav>
+        <div class="divider"></div>
+        <span class="side-label">More settings</span>
+        <nav class="nav" aria-label="Other settings pages">
+          <a class="nav-btn" href="/privacy"><span class="l"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Privacy</span><svg class="go" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></a>
+          <a class="nav-btn" href="/passwords"><span class="l"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2m-3 3 2.5 2.5M14 9l2 2"/></svg>Passwords</span><svg class="go" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></a>
+          <a class="nav-btn" href="/scripts"><span class="l"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 7-5 5 5 5m8-10 5 5-5 5"/></svg>User scripts</span><svg class="go" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></a>
+        </nav>
+      </aside>
+
+      <div class="main">
+        <section class="card" id="s-startup" aria-labelledby="h-startup">
+          <div class="card-header"><div><h2 class="card-title" id="h-startup">On startup</h2><div class="card-subtitle">What Manul opens when it launches</div></div></div>
+          <label class="row radio-row"><span class="lead"><input type="radio" name="startup" value="restore"><span class="radio"></span><span class="row-text"><span class="row-label">Restore previous session</span><span class="row-desc">Tabs and groups come back asleep and load when you open them</span></span></span></label>
+          <label class="row radio-row"><span class="lead"><input type="radio" name="startup" value="new-tab"><span class="radio"></span><span class="row-text"><span class="row-label">Open a new tab</span><span class="row-desc">Start fresh; closed windows stay in History</span></span></span></label>
+        </section>
+
+        <section class="card" id="s-search" aria-labelledby="h-search">
+          <div class="card-header"><div><h2 class="card-title" id="h-search">Search engine</h2><div class="card-subtitle">Used when the address bar input is not a URL</div></div></div>
+          <div class="row">
+            <div class="row-text"><label class="row-label" for="engine">Search with</label><span class="row-desc" id="searchDesc"></span></div>
+            <select class="select" id="engine">
+              <option value="brave">Brave Search</option>
+              <option value="duckduckgo">DuckDuckGo</option>
+              <option value="startpage">Startpage</option>
+              <option value="google">Google</option>
+              <option value="custom">Custom…</option>
+            </select>
+          </div>
+          <div class="field" id="customField" hidden>
+            <input class="input" id="customUrl" type="text" spellcheck="false" autocomplete="off" maxlength="2048" placeholder="https://example.com/search?q={}" aria-label="Custom search address" aria-describedby="customMsg">
+            <span class="hint" id="customMsg" role="status">Put <b class="mono">{}</b> where the search terms go. Must start with https://</span>
+          </div>
+        </section>
+
+        <section class="card" id="s-tabs" aria-labelledby="h-tabs">
+          <div class="card-header"><div><h2 class="card-title" id="h-tabs">Tabs &amp; memory</h2><div class="card-subtitle">Background tabs give memory back on a schedule</div></div></div>
+          <div class="row">
+            <div class="row-text"><label class="row-label" for="sleepAfter">Put inactive tabs to sleep after</label><span class="row-desc">Sleeping tabs keep their page but stop running scripts</span></div>
+            <select class="select" id="sleepAfter">
+              <option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="0">Never</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-text"><label class="row-label" for="discardAfter">Discard sleeping tabs after</label><span class="row-desc">Discarded tabs free all their memory and reload when opened</span></div>
+            <select class="select" id="discardAfter">
+              <option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="0">Never</option>
+            </select>
+          </div>
+          <div class="row"><div class="row-text"><span class="row-desc">Tabs playing audio or picture-in-picture never sleep. Discard always comes after sleep.</span></div></div>
+        </section>
+
+        <section class="card" id="s-lists" aria-labelledby="h-lists">
+          <div class="card-header">
+            <div><h2 class="card-title" id="h-lists">Filter lists</h2><div class="card-subtitle" id="listsSub">Checking…</div></div>
+            <button class="btn-accent" type="button" id="updateLists"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8m0-4v4h4M4 13a8 8 0 0 0 14.6 4.5L20 16m0 4v-4h-4"/></svg><span id="updateLabel">Update now</span></button>
+          </div>
+          <div class="row"><div class="row-text"><span class="row-label">Rules loaded</span><span class="row-desc">Ads, trackers and annoyances combined</span></div><span class="row-desc num" id="ruleCount">0</span></div>
+          <dl class="list-rules row-desc" id="perListRules" aria-label="Rules per filter list" hidden></dl>
+          <div class="row"><div class="row-text"><span class="row-label">Update status</span><span class="row-desc" id="updateStatus" role="status">Lists refresh on their own once a day.</span></div><span class="spin" id="updateSpin" hidden></span></div>
+        </section>
+
+        <section class="card" id="s-downloads" aria-labelledby="h-downloads">
+          <div class="card-header"><div><h2 class="card-title" id="h-downloads">Downloads</h2><div class="card-subtitle">Where files go when a download starts</div></div></div>
+          <div class="row">
+            <div class="row-text grow"><span class="row-label">Download folder</span><span class="path" id="downloadPath"></span></div>
+            <div class="row-actions">
+              <button class="btn-ghost" type="button" id="resetFolder" hidden>Use default</button>
+              <button class="btn-ghost" type="button" id="pickFolder"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Change…</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text"><label class="row-label" for="askDownload">Ask where to save each file</label><span class="row-desc">Show the Windows save dialog for every download</span></div>
+            <label class="toggle"><input type="checkbox" id="askDownload"><span class="t"></span></label>
+          </div>
+        </section>
+
+        <section class="card" id="s-about" aria-labelledby="h-about">
+          <div class="card-header"><div><h2 class="card-title" id="h-about">About Manul</h2><div class="card-subtitle">Personal build · no updater, no telemetry</div></div></div>
+          <div class="about-grid num">
+            <span class="k">Version</span><span class="v" id="aboutVersion"></span><span></span>
+            <span class="k">WebView2 Runtime</span><span class="v" id="aboutRuntime"></span><span></span>
+            <span class="k">Profile folder</span><span class="v path" id="aboutProfile"></span><span><button class="btn-ghost" type="button" id="openProfile"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Open folder</button></span>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path class="toast-check" d="M5 12l5 5L20 7"/>
+      <g class="toast-alert"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3.5v.01"/></g>
+    </svg>
+    <span id="toastText"></span>
+  </div>
+</body>
+</html>

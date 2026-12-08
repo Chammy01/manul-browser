@@ -1,0 +1,92 @@
+export global Glyph {
+    out property <string> close: "M6 6L18 18M18 6L6 18";
+    out property <string> crosshair: "M12 2V6M12 18V22M2 12H6M18 12H22M19 12A7 7 0 1 1 5 12A7 7 0 1 1 19 12Z";
+    out property <string> check: "M5 12.5L10 17.5L19 7";
+    out property <string> pause: "M9 6V18M15 6V18";
+    out property <string> alert: "M12 8V13M12 16.5V17M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z";
+    out property <string> plus: "M12 5V19M5 12H19";
+    out property <string> chevron-down: "M6 9L12 15L18 9";
+    out property <string> mask: "M2 12C2 12 5 7 12 7S22 12 22 12S19 17 12 17S2 12 2 12ZM10 12A1.5 1.5 0 1 1 7 12A1.5 1.5 0 1 1 10 12ZM17 12A1.5 1.5 0 1 1 14 12A1.5 1.5 0 1 1 17 12Z";
+    out property <string> settings: "M10 3H14L15 6L18 6L21 9L19 12L21 15L18 18H15L14 21H10L9 18H6L3 15L5 12L3 9L6 6H9ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z";
+    out property <string> minimize: "M3 12H21";
+    out property <string> maximize: "M3 3H21V21H3Z";
+    out property <string> restore: "M7 7V3H21V17H17M3 7H17V21H3Z";
+    out property <string> back: "M15 18L9 12L15 6";
+    out property <string> forward: "M9 18L15 12L9 6";
+    out property <string> reload: "M21 12A9 9 0 1 1 18.36 5.64M21 3V9H15";
+    out property <string> lock: "M7 11H17Q19 11 19 13V19Q19 21 17 21H7Q5 21 5 19V13Q5 11 7 11ZM8 11V7A4 4 0 0 1 16 7V11";
+    out property <string> star: "M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26Z";
+    out property <string> search: "M20 20L16 16M18 11A7 7 0 1 1 4 11A7 7 0 1 1 18 11Z";
+    out property <string> download: "M21 15V19Q21 21 19 21H5Q3 21 3 19V15M7 10L12 15L17 10M12 15V3";
+    out property <string> shield: "M12 22C12 22 20 18 20 12V5L12 2L4 5V12C4 18 12 22 12 22Z";
+    out property <string> menu: "M4 7H20M4 12H20M4 17H20";
+    // M5
+    out property <string> key: "M10.7 12.3L20 3M16 7L19 10M14 9L16 11M12 15.5A4.5 4.5 0 1 1 3 15.5A4.5 4.5 0 1 1 12 15.5Z";
+    out property <string> pip: "M4 4H20Q22 4 22 6V18Q22 20 20 20H4Q2 20 2 18V6Q2 4 4 4ZM13 12H18V16H13Z";
+    // M6 menu
+    out property <string> minus: "M5 12H19";
+    out property <string> history: "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 7V12L15 14";
+    out property <string> tab: "M5.5 5H18.5Q21 5 21 7.5V16.5Q21 19 18.5 19H5.5Q3 19 3 16.5V7.5Q3 5 5.5 5ZM3 9.5H21";
+    out property <string> code: "M8 7L3 12L8 17M16 7L21 12L16 17";
+    out property <string> gauge: "M12 14L15.5 10.5M3.5 17A9 9 0 1 1 20.5 17";
+    out property <string> exit: "M15 4H18Q20 4 20 6V18Q20 20 18 20H15M10 17L5 12L10 7M5 12H16";
+    out property <string> zoom: "M18 11A7 7 0 1 1 4 11A7 7 0 1 1 18 11ZM20 20L16.5 16.5M8.5 11H13.5M11 8.5V13.5";
+    out property <string> private-mask: "M3 10Q3 7 6 7H18Q21 7 21 10C21 14 19 17 16 17C14 17 13.5 15 12 15C10.5 15 10 17 8 17C5 17 3 14 3 10ZM9.8 11A1.3 1.3 0 1 1 7.2 11A1.3 1.3 0 1 1 9.8 11ZM16.8 11A1.3 1.3 0 1 1 14.2 11A1.3 1.3 0 1 1 16.8 11Z";
+}
+
+export component Icon inherits Path {
+    in property <color> ink: #dddddd;
+    in property <length> icon-size: 15px;
+    width: root.icon-size;
+    height: root.icon-size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: transparent;
+    stroke: root.ink;
+    stroke-width: root.icon-size / 14;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
+export component IconButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <length> icon-size: 15px;
+    in property <color> ink: #dddddd;
+    in property <brush> hover-background: #17151a;
+    in property <color> hover-ink: #f7f7f7;
+    in property <bool> filled;
+    callback clicked;
+    callback right-clicked;
+    out property <bool> hovered: pointer.has-hover;
+
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    background: pointer.has-hover ? root.hover-background : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        commands: root.glyph;
+        icon-size: root.icon-size;
+        ink: !root.enabled ? #46444c : pointer.has-hover ? root.hover-ink : root.ink;
+        fill: root.filled ? self.ink : transparent;
+    }
+
+    pointer := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right && self.has-hover) {
+                root.right-clicked();
+            }
+        }
+    }
+}

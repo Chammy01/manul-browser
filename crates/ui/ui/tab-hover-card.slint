@@ -1,0 +1,82 @@
+import { Motion } from "motion.slint";
+
+export component TabHoverCard inherits Window {
+    title: "Manul Tab Card";
+    no-frame: true;
+    width: 272px;
+    // Sized to its content: the note line only exists when there is one.
+    height: body.preferred-height;
+    background: transparent;
+    default-font-family: "Inter";
+    in property <bool> private-window;
+    in property <bool> open;
+    in property <string> tab-title;
+    in property <string> site;
+    /// Container name, "Private", or "" for the default container.
+    in property <string> container;
+    in property <string> memory: "Measuring…";
+    in property <string> memory-note;
+    in property <string> state;
+    in property <bool> can-sleep;
+    callback sleep-clicked();
+
+    Rectangle {
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: #262330;
+        background: @linear-gradient(180deg, #131119, #0f0d15);
+
+        body := VerticalLayout {
+            y: root.open ? 0px : 3px;
+            opacity: root.open ? 1 : 0;
+            animate y, opacity { duration: Motion.quick; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 6px;
+            Text { text: root.tab-title; font-size: 13px; font-weight: 600; color: #f7f7f7; overflow: elide; }
+            HorizontalLayout {
+                spacing: 8px;
+                height: 18px;
+                Text { text: root.site; font-size: 11.5px; color: #828286; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                if root.container != "": Rectangle {
+                    width: chip.preferred-width + 14px;
+                    border-radius: 9px;
+                    background: root.container == "Private" ? #bda0ff1f : #7cb7ff1a;
+                    chip := Text {
+                        text: root.container;
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: root.container == "Private" ? #bda0ff : #7cb7ff;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: #24212b; }
+            HorizontalLayout {
+                Text { text: "Memory"; font-size: 12px; color: #dddddd; vertical-alignment: center; }
+                Text { text: root.memory; font-size: 13px; font-weight: 600; color: #f7f7f7; horizontal-alignment: right; vertical-alignment: center; horizontal-stretch: 1; }
+            }
+            if root.memory-note != "": Text { text: root.memory-note; font-size: 11px; color: #828286; wrap: word-wrap; }
+            HorizontalLayout {
+                height: 26px;
+                Text { text: root.state; font-size: 11.5px; color: #828286; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                if root.can-sleep: Rectangle {
+                    width: 77px;
+                    height: 26px;
+                    border-radius: 7px;
+                    border-width: 1px;
+                    border-color: #24212b;
+                    background: sleep.has-hover ? #1b1822 : transparent;
+                    accessible-role: button;
+                    accessible-label: "Sleep tab";
+                    accessible-action-default => { root.sleep-clicked(); }
+                    Text { text: "Sleep tab"; font-size: 12px; color: #dddddd; horizontal-alignment: center; vertical-alignment: center; }
+                    sleep := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.sleep-clicked(); } }
+                }
+            }
+        }
+    }
+}

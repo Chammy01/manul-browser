@@ -1,0 +1,350 @@
+// M6: toolbar Menu popup (DESIGN.md "Native menu", design/m6-mockups.html#menu).
+// CONTRACT: the root properties and callbacks are frozen.
+
+import { Icon, Glyph } from "icons.slint";
+
+component MenuItem inherits Rectangle {
+    in property <string> label;
+    in property <string> shortcut;
+    in property <string> glyph;
+    in property <bool> selected;
+    in property <color> glyph-ink: #828286;
+    callback clicked();
+    callback hovered();
+
+    height: 32px;
+    border-radius: 7px;
+    background: root.selected ? #1b1822 : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        Rectangle {
+            width: 15px;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                icon-size: 15px;
+                commands: root.glyph;
+                ink: root.selected && root.glyph-ink == #828286 ? #aaaaaa : root.glyph-ink;
+            }
+        }
+        Text {
+            text: root.label;
+            min-width: 0px;
+            horizontal-stretch: 1;
+            font-size: 13px;
+            color: root.selected ? #f7f7f7 : #dddddd;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.shortcut != "": Text {
+            text: root.shortcut;
+            font-size: 11.5px;
+            color: #828286;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        changed has-hover => {
+            if (self.has-hover) {
+                root.hovered();
+            }
+        }
+        clicked => { root.clicked(); }
+    }
+}
+
+component MenuDivider inherits Rectangle {
+    height: 11px;
+    Rectangle {
+        x: 4px;
+        y: 5px;
+        width: parent.width - 8px;
+        height: 1px;
+        background: #24212b;
+    }
+}
+
+component ZoomButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    callback clicked();
+    width: 28px;
+    height: 26px;
+    border-radius: 6px;
+    background: pointer.has-hover ? #1b1822 : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-size: 13px;
+        commands: root.glyph;
+        ink: pointer.has-hover ? #f7f7f7 : #aaaaaa;
+    }
+    pointer := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MainMenu inherits Window {
+    title: "Manul Menu";
+    no-frame: true;
+    width: 272px;
+    height: 485px;
+    background: transparent;
+    default-font-family: "Inter";
+    in property <bool> private-window;
+    /// Active tab zoom in percent (100 = default).
+    in property <int> zoom-percent: 100;
+    out property <length> menu-width: self.width;
+    /// Item ids: "new-tab", "new-private-window", "history", "bookmarks",
+    /// "downloads", "passwords", "scripts", "dashboard", "privacy",
+    /// "settings", "exit".
+    callback activated(string);
+    callback zoom-in();
+    callback zoom-out();
+    callback zoom-reset();
+    callback dismiss();
+    public function focus-menu() {
+        root.selected = -1;
+        keys.focus();
+    }
+
+    // Keyboard selection (also follows the pointer): 0..6 rows above the zoom
+    // stepper, 7 = zoom, 8..10 rows below it, 11 = Element Zapper, 12 = Exit.
+    property <int> selected: -1;
+    function activate(index: int) {
+        if (index == 0) { root.activated("new-tab"); }
+        else if (index == 1) { root.activated("new-private-window"); }
+        else if (index == 2) { root.activated("history"); }
+        else if (index == 3) { root.activated("bookmarks"); }
+        else if (index == 4) { root.activated("downloads"); }
+        else if (index == 5) { root.activated("passwords"); }
+        else if (index == 6) { root.activated("scripts"); }
+        else if (index == 7) { root.zoom-reset(); }
+        else if (index == 8) { root.activated("dashboard"); }
+        else if (index == 9) { root.activated("privacy"); }
+        else if (index == 10) { root.activated("settings"); }
+        else if (index == 11) { root.activated("zapper"); }
+        else if (index == 12) { root.activated("exit"); }
+    }
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            if (event.text == Key.DownArrow || (event.text == Key.Tab && !event.modifiers.shift)) {
+                root.selected = root.selected >= 12 ? 0 : root.selected + 1;
+                return accept;
+            }
+            if (event.text == Key.UpArrow || (event.text == Key.Tab && event.modifiers.shift) || event.text == Key.Backtab) {
+                root.selected = root.selected <= 0 ? 12 : root.selected - 1;
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                root.selected = 0;
+                return accept;
+            }
+            if (event.text == Key.End) {
+                root.selected = 12;
+                return accept;
+            }
+            if (root.selected == 7 && event.text == Key.LeftArrow) {
+                root.zoom-out();
+                return accept;
+            }
+            if (root.selected == 7 && event.text == Key.RightArrow) {
+                root.zoom-in();
+                return accept;
+            }
+            if (event.text == Key.Return || event.text == " ") {
+                if (root.selected >= 0) {
+                    root.activate(root.selected);
+                }
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #262330;
+            background: @linear-gradient(180deg, #131119, #0f0d15);
+
+            VerticalLayout {
+                padding: 6px;
+                spacing: 0px;
+                alignment: start;
+
+                MenuItem {
+                    label: "New tab";
+                    shortcut: "Ctrl+T";
+                    glyph: Glyph.tab;
+                    selected: root.selected == 0;
+                    hovered => { root.selected = 0; }
+                    clicked => { root.activate(0); }
+                }
+                MenuItem {
+                    label: "New private window";
+                    shortcut: "Ctrl+Shift+N";
+                    glyph: Glyph.private-mask;
+                    glyph-ink: #bda0ff;
+                    selected: root.selected == 1;
+                    hovered => { root.selected = 1; }
+                    clicked => { root.activate(1); }
+                }
+                MenuDivider { }
+                MenuItem {
+                    label: "History";
+                    shortcut: "Ctrl+H";
+                    glyph: Glyph.history;
+                    selected: root.selected == 2;
+                    hovered => { root.selected = 2; }
+                    clicked => { root.activate(2); }
+                }
+                MenuItem {
+                    label: "Bookmarks";
+                    shortcut: "Ctrl+Shift+O";
+                    glyph: Glyph.star;
+                    selected: root.selected == 3;
+                    hovered => { root.selected = 3; }
+                    clicked => { root.activate(3); }
+                }
+                MenuItem {
+                    label: "Downloads";
+                    shortcut: "Ctrl+J";
+                    glyph: Glyph.download;
+                    selected: root.selected == 4;
+                    hovered => { root.selected = 4; }
+                    clicked => { root.activate(4); }
+                }
+                MenuItem {
+                    label: "Passwords";
+                    glyph: Glyph.key;
+                    selected: root.selected == 5;
+                    hovered => { root.selected = 5; }
+                    clicked => { root.activate(5); }
+                }
+                MenuItem {
+                    label: "User scripts";
+                    glyph: Glyph.code;
+                    selected: root.selected == 6;
+                    hovered => { root.selected = 6; }
+                    clicked => { root.activate(6); }
+                }
+                MenuDivider { }
+                Rectangle {
+                    height: 34px;
+                    border-radius: 7px;
+                    background: root.selected == 7 ? #1b1822 : transparent;
+                    accessible-role: spinbox;
+                    accessible-label: "Zoom";
+                    accessible-value: root.zoom-percent + "%";
+                    accessible-action-increment => { root.zoom-in(); }
+                    accessible-action-decrement => { root.zoom-out(); }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 4px;
+                        spacing: 10px;
+                        Rectangle {
+                            width: 15px;
+                            Icon {
+                                y: (parent.height - self.height) / 2;
+                                icon-size: 15px;
+                                commands: Glyph.zoom;
+                                ink: root.selected == 7 ? #aaaaaa : #828286;
+                            }
+                        }
+                        Text {
+                            text: "Zoom";
+                            horizontal-stretch: 1;
+                            font-size: 13px;
+                            color: root.selected == 7 ? #f7f7f7 : #dddddd;
+                            vertical-alignment: center;
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 2px;
+                            ZoomButton {
+                                y: 4px;
+                                glyph: Glyph.minus;
+                                label: "Zoom out";
+                                clicked => { root.selected = 7; root.zoom-out(); }
+                            }
+                            Rectangle {
+                                width: 44px;
+                                Text {
+                                    text: root.zoom-percent + "%";
+                                    font-size: 12.5px;
+                                    color: #f7f7f7;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.selected = 7; root.zoom-reset(); }
+                                }
+                            }
+                            ZoomButton {
+                                y: 4px;
+                                glyph: Glyph.plus;
+                                label: "Zoom in";
+                                clicked => { root.selected = 7; root.zoom-in(); }
+                            }
+                        }
+                    }
+                }
+                MenuDivider { }
+                MenuItem {
+                    label: "Dashboard";
+                    glyph: Glyph.gauge;
+                    selected: root.selected == 8;
+                    hovered => { root.selected = 8; }
+                    clicked => { root.activate(8); }
+                }
+                MenuItem {
+                    label: "Privacy";
+                    glyph: Glyph.shield;
+                    selected: root.selected == 9;
+                    hovered => { root.selected = 9; }
+                    clicked => { root.activate(9); }
+                }
+                MenuItem {
+                    label: "Settings";
+                    glyph: Glyph.settings;
+                    selected: root.selected == 10;
+                    hovered => { root.selected = 10; }
+                    clicked => { root.activate(10); }
+                }
+                MenuDivider { }
+                MenuItem {
+                    label: "Hide an element";
+                    glyph: Glyph.crosshair;
+                    shortcut: "Alt+Shift+Z";
+                    selected: root.selected == 11;
+                    hovered => { root.selected = 11; }
+                    clicked => { root.activate(11); }
+                }
+                MenuDivider { }
+                MenuItem {
+                    label: "Exit Manul";
+                    glyph: Glyph.exit;
+                    selected: root.selected == 12;
+                    hovered => { root.selected = 12; }
+                    clicked => { root.activate(12); }
+                }
+            }
+        }
+    }
+}

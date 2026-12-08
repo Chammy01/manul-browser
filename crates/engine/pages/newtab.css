@@ -1,0 +1,55 @@
+:root {  --bg-window: #0d0c0e; --bg-surface: #121013;
+  --bg-surface-hover: #17151a; --bg-panel: #100e12;
+  --border-subtle: #19171e; --border-mid: #24212b; --border-strong: #302d34;
+  --popup-top: #131119;
+  --ink-display: #f7f7f7; --ink-primary: #dddddd; --ink-secondary: #aaaaaa; --ink-muted: #828286; --ink-dim: #58585b;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: var(--bg-window); color: var(--ink-primary); font: 14px/1.5 Inter, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+::selection { background: rgba(52,199,182,.28); color: var(--ink-display); }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid rgba(124,183,255,.7); outline-offset: 2px; }
+svg { display: block; }
+[hidden] { display: none !important; }
+/* Top sites: one row of square tiles, pages of 7, dots below (user ref, 2026-12-07). No stats. */
+.ntp { min-height: 100%; display: flex; flex-direction: column; align-items: center; padding: 72px 28px 40px; }
+.ntp-mark { opacity: .95; }
+.sites-view { margin-top: 36px; width: min(100%, 552px); overflow: hidden; }
+.sites-track { display: flex; transition: transform 320ms var(--ease-out); }
+.sites-page { flex: 0 0 100%; display: flex; justify-content: center; gap: 8px; }
+.site { position: relative; width: 72px; padding: 6px 0 4px; border-radius: 10px; display: flex; flex-direction: column; align-items: center; gap: 7px; color: var(--ink-primary); text-decoration: none; transition: transform 200ms var(--ease-out); }
+.site:active { transform: scale(.96); }
+.site .tile { width: 56px; height: 56px; border-radius: 12px; display: grid; place-items: center; background: var(--bg-surface); border: 1px solid var(--border-mid); transition: background 140ms ease, border-color 140ms ease; }
+.site a:hover .tile, .site a:focus-visible .tile { background: var(--bg-surface-hover); border-color: var(--border-strong); }
+.site .badge > img.favicon {
+  /* Keep intrinsic dimensions when the source is smaller than the slot. */
+  width: auto; height: auto; max-width: 24px; max-height: 24px; image-rendering: auto;
+}
+.site .badge.large-icon { width: 100%; height: 100%; }
+.site .badge.large-icon > img.favicon { max-width: min(40px, 100%); max-height: min(40px, 100%); }
+.site .badge { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; font-size: 14px; font-weight: 700; color: #fff; }
+.site .nm { font-size: 11.5px; font-weight: 600; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site .hide { position: absolute; top: 0; right: 2px; width: 20px; height: 20px; border-radius: 10px; border: 1px solid var(--border-mid); background: var(--bg-window); color: var(--ink-muted); display: grid; place-items: center; opacity: 0; cursor: pointer; transition: opacity 120ms ease, color 120ms ease; }
+.site:hover .hide, .site .hide:focus-visible { opacity: 1; }
+.site .hide:hover { color: var(--ink-display); }
+.dots { margin-top: 14px; display: flex; gap: 6px; height: 8px; }
+.dots button { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 4px; background: var(--ink-dim); cursor: pointer; transition: width 220ms var(--ease-out), background 160ms ease; }
+.dots button[aria-current="true"] { width: 18px; background: var(--ink-secondary); }
+.ntp-empty { margin-top: 36px; font-size: 12.5px; color: var(--ink-muted); text-align: center; max-width: 44ch; }
+.site { flex: 0 1 72px; min-width: 0; }
+.site a { display: flex; flex-direction: column; align-items: center; gap: 7px; max-width: 100%; color: inherit; text-decoration: none; border-radius: 12px; }
+.site .nm { max-width: 100%; }
+.site .tile { width: min(56px, 100%); aspect-ratio: 1; height: auto; }
+.site a { width: 100%; }
+.site .hide { z-index: 1; }
+.site .hide svg { display: block; }
+@media (max-width: 520px) {
+  .ntp { padding-inline: 12px; }
+  .sites-page { gap: 4px; }
+  .site .hide { right: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

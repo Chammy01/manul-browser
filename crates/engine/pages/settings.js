@@ -1,0 +1,257 @@
+'use strict';
+// manul://settings. Every change saves at once ("Saved" toast); there is no Save button.
+
+const engine = byId('engine');
+const customField = byId('customField');
+const customUrl = byId('customUrl');
+const customMsg = byId('customMsg');
+const sleepAfter = byId('sleepAfter');
+const discardAfter = byId('discardAfter');
+const askDownload = byId('askDownload');
+const updateButton = byId('updateLists');
+const hosts = {
+  brave: 'search.brave.com',
+  duckduckgo: 'duckduckgo.com',
+  startpage: 'www.startpage.com',
+  google: 'www.google.com',
+};
+const CUSTOM_HINT = 'Put {} where the search terms go. Must start with https://';
+
+let state = null;
+let customValid = false;
+let customTimer;
+let saveQueue = Promise.resolve();
+let updating = false;
+let sawUpdate = false;
+
+function notify(message, isError = false) {
+  showStatus(message, isError);
+}
+
+function setHint(text, kind = '') {
+  customMsg.textContent = text;
+  customMsg.className = 'hint' + (kind ? ' ' + kind : '');
+  customUrl.setAttribute('aria-invalid', String(kind === 'err'));
+}
+
+function hostOf(template) {
+  try {
+    return new URL(template.replace('{}', 'x')).hostname;
+  } catch {
+    return '';
+  }
+}
+
+function ago(seconds) {
+  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - seconds) / 60));
+  const plural = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'} ago`;
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return plural(minutes, 'minute');
+  if (minutes < 1440) return plural(Math.floor(minutes / 60), 'hour');
+  return plural(Math.floor(minutes / 1440), 'day');
+}
+
+// Discard options at or below the sleep time are unavailable (never is always allowed).
+function syncDiscardChoices() {
+  const sleep = Number(sleepAfter.value);
+  for (const option of discardAfter.options) {
+    const minutes = Number(option.value);
+    option.disabled = sleep !== 0 && minutes !== 0 && minutes <= sleep;
+  }
+  if (discardAfter.selectedOptions[0]?.disabled) {
+    discardAfter.value = [...discardAfter.options].find((option) => !option.disabled).value;
+    return true;
+  }
+  return false;
+}
+
+function renderSearchDesc() {
+  const host = engine.value === 'custom' ? hostOf(customUrl.value) : hosts[engine.value];
+  byId('searchDesc').textContent = host || 'Enter a custom address below';
+}
+
+function renderLists(lists) {
+  byId('ruleCount').textContent = lists.rules ? lists.rules.toLocaleString('en-US') : 'None yet';
+  byId('perListRules').replaceChildren(...lists.perList.map(({ name, rules }) => {
+    const row = document.createElement('div');
+    const label = document.createElement('dt');
+    const count = document.createElement('dd');
+    label.textContent = name;
+    count.textContent = rules.toLocaleString('en-US');
+    row.append(label, count);
+    return row;
+  }));
+  byId('perListRules').hidden = lists.perList.length === 0;
+  byId('listsSub').textContent = (lists.updatedAt
+    ? `Updated ${ago(lists.updatedAt)}` : 'Not downloaded yet')
+    + ' · checked automatically every 24 hours';
+  const status = byId('updateStatus');
+  status.className = 'row-desc';
+  if (lists.updating) {
+    sawUpdate = true;
+    status.textContent = 'Downloading the lists…';
+  } else if (sawUpdate && lists.failed) {
+    status.textContent = 'Could not update. Check your connection and try again.';
+    status.classList.add('err');
+  } else if (sawUpdate) {
+    status.textContent = 'Up to date';
+    status.classList.add('ok');
+  }
+  // The row only appears while it has news: an update running, done, or failed.
+  status.closest('.row').hidden = !(lists.updating || sawUpdate);
+  updating = lists.updating;
+  byId('updateSpin').hidden = !updating;
+  updateButton.disabled = updating;
+  byId('updateLabel').textContent = updating ? 'Updating…' : 'Update now';
+}
+
+function render(next) {
+  state = next;
+  document.querySelector(`input[name="startup"][value="${state.startup}"]`).checked = true;
+  // Keep the Custom row open while its address is still being typed.
+  const editingCustom = engine.value === 'custom' &&
+    (document.activeElement === customUrl || !customValid);
+  if (!editingCustom) engine.value = state.search;
+  customField.hidden = !editingCustom && state.search !== 'custom';
+  if (state.search === 'custom' && !editingCustom) {
+    customUrl.value = state.custom;
+    customValid = true;
+    setHint(CUSTOM_HINT);
+  }
+  renderSearchDesc();
+  sleepAfter.value = String(state.sleep);
+  syncDiscardChoices();
+  discardAfter.value = String(state.discard);
+  renderLists(state.lists);
+  byId('downloadPath').textContent = state.downloadDir || state.defaultDownloadDir || 'Windows Downloads folder';
+  byId('downloadPath').title = byId('downloadPath').textContent;
+  byId('resetFolder').hidden = !state.downloadDir;
+  askDownload.checked = state.askDownload;
+  byId('aboutVersion').textContent = 'Manul ' + state.about.version;
+  byId('aboutRuntime').textContent = state.about.runtime || 'Not found';
+  byId('aboutProfile').textContent = state.about.profile;
+  byId('aboutProfile').title = state.about.profile;
+}
+
+async function load() {
+  render(await request('settings.get'));
+}
+
+// Current form values; a custom engine whose address is not valid yet keeps
+// the last saved search settings so other changes still save.
+function form(overrides = {}) {
+  const useCustom = engine.value === 'custom' && customValid;
+  const keepSaved = engine.value === 'custom' && !customValid;
+  return {
+    startup: document.querySelector('input[name="startup"]:checked').value,
+    search: keepSaved ? state.search : engine.value,
+    custom: keepSaved ? state.custom : (useCustom ? customUrl.value.trim() : ''),
+    sleep: Number(sleepAfter.value),
+    discard: Number(discardAfter.value),
+    downloadDir: state.downloadDir,
+    askDownload: askDownload.checked,
+    ...overrides,
+  };
+}
+
+// Saves run one at a time so a quick second change never races the first.
+function save(overrides) {
+  saveQueue = saveQueue.then(async () => {
+    try {
+      render(await request('settings.set', form(overrides)));
+      notify('Saved');
+    } catch (error) {
+      notify(error.message, true);
+      await load().catch(() => {});
+    }
+  });
+  return saveQueue;
+}
+
+for (const radio of document.querySelectorAll('input[name="startup"]')) {
+  radio.addEventListener('change', () => save());
+}
+
+engine.addEventListener('change', () => {
+  const custom = engine.value === 'custom';
+  customField.hidden = !custom;
+  renderSearchDesc();
+  if (custom) {
+    customUrl.focus();
+    if (customUrl.value) validateCustom();
+    else setHint(CUSTOM_HINT);
+    return;
+  }
+  save();
+});
+
+async function validateCustom() {
+  const template = customUrl.value.trim();
+  if (!template) {
+    customValid = false;
+    setHint(CUSTOM_HINT);
+    return;
+  }
+  try {
+    const { error } = await request('settings.validateSearch', { template });
+    if (template !== customUrl.value.trim()) return;
+    customValid = !error;
+    setHint(error || 'Looks good. Saving…', error ? 'err' : 'ok');
+    renderSearchDesc();
+    if (!error) {
+      await save();
+      setHint(CUSTOM_HINT);
+    }
+  } catch (error) {
+    notify(error.message, true);
+  }
+}
+
+customUrl.addEventListener('input', () => {
+  customValid = false;
+  clearTimeout(customTimer);
+  customTimer = setTimeout(validateCustom, 250);
+});
+
+sleepAfter.addEventListener('change', () => {
+  syncDiscardChoices();
+  save();
+});
+discardAfter.addEventListener('change', () => save());
+askDownload.addEventListener('change', () => save());
+
+byId('pickFolder').addEventListener('click', () => run(async () => {
+  const { path } = await request('settings.pickFolder');
+  if (path) await save({ downloadDir: path });
+}));
+byId('resetFolder').addEventListener('click', () => save({ downloadDir: null }));
+byId('openProfile').addEventListener('click', () => run(() => request('settings.openProfile')));
+
+updateButton.addEventListener('click', () => run(async () => {
+  sawUpdate = true;
+  renderLists({ ...state.lists, updating: true, failed: false });
+  const { updating: started } = await request('settings.updateLists');
+  if (!started) await load();
+}));
+
+// The app pushes a change notice after settings are saved or lists are updated.
+listeners.add(load);
+
+// Scroll-spy for the section nav.
+const navButtons = [...document.querySelectorAll('#settingsNav [data-target]')];
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+for (const button of navButtons) {
+  button.addEventListener('click', () => {
+    byId(button.dataset.target).scrollIntoView({ behavior: reduceMotion.matches ? 'auto' : 'smooth', block: 'start' });
+  });
+}
+const visible = new Map();
+const spy = new IntersectionObserver((entries) => {
+  for (const entry of entries) visible.set(entry.target.id, entry.isIntersecting ? entry.intersectionRatio : 0);
+  const [top] = [...visible].sort((a, b) => b[1] - a[1]);
+  if (!top || top[1] === 0) return;
+  for (const button of navButtons) button.classList.toggle('active', button.dataset.target === top[0]);
+}, { root: byId('viewport'), threshold: [0, 0.25, 0.5, 0.75, 1] });
+for (const button of navButtons) spy.observe(byId(button.dataset.target));
+
+run(load);

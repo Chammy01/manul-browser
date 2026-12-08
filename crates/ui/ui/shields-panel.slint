@@ -1,0 +1,379 @@
+export struct PermissionRow {
+    key: string,
+    label: string,
+    allow: bool,
+}
+
+export component PanelButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    width: max(28px, caption.preferred-width + 16px);
+    height: 25px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: hit.has-hover ? #7cb7ff80 : #7cb7ff40;
+    background: hit.has-hover ? #7cb7ff1a : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    caption := Text {
+        text: root.label;
+        color: #7cb7ff;
+        font-size: 11.5px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ShieldToggle inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    in property <bool> large;
+    in property <color> accent: #34c7b6;
+    callback clicked();
+    width: large ? 50px : 36px;
+    height: large ? 28px : 20px;
+    border-radius: self.height / 2;
+    background: checked ? root.accent : #29262c;
+    opacity: enabled || !large ? 1 : 0.45;
+    accessible-role: checkbox;
+    accessible-label: label;
+    accessible-checked: checked;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    Rectangle {
+        y: root.large ? 4px : 3px;
+        width: root.height - self.y * 2;
+        height: self.width;
+        x: root.checked ? root.width - self.width - self.y : self.y;
+        border-radius: self.width / 2;
+        background: white;
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ShieldStat inherits Rectangle {
+    in property <string> label;
+    in property <int> count;
+    in property <color> ink;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: #19171e;
+    background: #100e12;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 3px;
+        Text {
+            text: root.count;
+            font-size: 19px;
+            font-weight: 700;
+            color: root.ink;
+            overflow: elide;
+        }
+        Text {
+            text: root.label;
+            font-size: 11px;
+            color: #777777;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component ShieldSetting inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled;
+    in property <bool> checked;
+    in property <string> hint;
+    in property <color> accent: #34c7b6;
+    callback clicked();
+    height: 40px;
+    border-radius: 9px;
+    border-width: 1px;
+    border-color: hover.has-hover && root.enabled ? #24212b : #19171e;
+    background: hover.has-hover && root.enabled ? #141217 : #100e12;
+    opacity: enabled ? 1 : 0.45;
+    hover := TouchArea { enabled: root.enabled; }
+    HorizontalLayout {
+        spacing: 10px;
+        padding-left: 11px;
+        padding-right: 11px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.label;
+                color: #dddddd;
+                font-size: 12.5px;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+            if root.hint != "": Text {
+                text: root.hint;
+                color: #aaaaaa;
+                font-size: 10.5px;
+            }
+        }
+        ShieldToggle {
+            y: 10px;
+            label: root.label;
+            checked: root.checked;
+            enabled: root.enabled;
+            accent: root.accent;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+export component ShieldsPanel inherits Window {
+    title: "Manul Shields";
+    no-frame: true;
+    width: 348px;
+    height: 512px + (has-site ? 123px + permissions.length * 32px : 0px);
+    out property <length> panel-width: self.width;
+    background: transparent;
+    default-font-family: "Inter";
+    forward-focus: keys;
+    init => { keys.focus(); }
+
+    in property <string> host;
+    in property <bool> has-site;
+    in property <bool> shields-up: true;
+    in property <int> blocked-count;
+    in property <int> upgrade-count;
+    in property <int> stripped-count;
+    in property <bool> block-ads-trackers: true;
+    in property <bool> upgrade-https: true;
+    in property <bool> strip-tracking-params: true;
+    in property <bool> hide-ad-boxes: true;
+    in property <string> list-age;
+    in property <string> rule-count;
+    in property <bool> updating;
+    in property <bool> update-failed;
+    in property <int> page-zoom: 100;
+    in property <bool> force-dark;
+    in property <bool> private-window;
+    in property <bool> fingerprint-protection;
+    in property <bool> keep-cookies;
+    private property <color> accent: root.private-window ? #bda0ff : #34c7b6;
+    in property <[PermissionRow]> permissions;
+    callback adjust-zoom(int);
+    callback toggle-dark();
+    callback toggle-fingerprint();
+    callback toggle-keep-cookies();
+    callback reset-permission(string);
+    callback dismiss();
+    callback toggle-site();
+    callback toggle-pref(int);
+    callback update-lists();
+
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle {
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #262330;
+            background: @linear-gradient(180deg, #131119, #0f0d15);
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 14px;
+                VerticalLayout {
+                    spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: root.host;
+                                font-size: 15px;
+                                font-weight: 600;
+                                color: #f7f7f7;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: !root.has-site ? "Shields are available on websites" :
+                                    root.shields-up ? "Shields are UP for this site" : "Shields are DOWN for this site";
+                                font-size: 12px;
+                                font-weight: 500;
+                                color: root.has-site && root.shields-up ? root.accent : #777777;
+                            }
+                        }
+                        ShieldToggle {
+                            y: (parent.height - self.height) / 2;
+                            large: true;
+                            label: "Shields for this site";
+                            enabled: root.has-site;
+                            checked: root.has-site && root.shields-up;
+                            accent: root.accent;
+                            clicked => { root.toggle-site(); }
+                        }
+                    }
+                    Rectangle { height: 1px; background: #19171e; }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    height: 74px;
+                    ShieldStat { label: "Ads & trackers blocked"; count: root.blocked-count; ink: #34c7b6; }
+                    ShieldStat { label: "HTTPS upgrades"; count: root.upgrade-count; ink: #7cb7ff; }
+                    ShieldStat { label: "Tracking params removed"; count: root.stripped-count; ink: #bda0ff; }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    ShieldSetting {
+                        label: "Block ads & trackers";
+                        accent: root.accent;
+                        enabled: root.shields-up;
+                        checked: root.block-ads-trackers;
+                        clicked => { root.toggle-pref(0); }
+                    }
+                    ShieldSetting {
+                        label: "Upgrade connections to HTTPS";
+                        accent: root.accent;
+                        enabled: root.shields-up;
+                        checked: root.upgrade-https;
+                        clicked => { root.toggle-pref(1); }
+                    }
+                    ShieldSetting {
+                        label: "Strip tracking parameters from links";
+                        accent: root.accent;
+                        enabled: root.shields-up;
+                        checked: root.strip-tracking-params;
+                        clicked => { root.toggle-pref(2); }
+                    }
+                    ShieldSetting {
+                        label: "Hide leftover ad boxes";
+                        accent: root.accent;
+                        enabled: root.shields-up;
+                        checked: root.hide-ad-boxes;
+                        clicked => { root.toggle-pref(3); }
+                    }
+                    ShieldSetting {
+                        label: "Fingerprint protection";
+                        accent: root.accent;
+                        enabled: root.has-site;
+                        checked: root.fingerprint-protection;
+                        clicked => { root.toggle-fingerprint(); }
+                    }
+                    ShieldSetting {
+                        label: "Keep cookies for this site";
+                        hint: root.private-window ? "Private windows never keep cookies" : "";
+                        accent: root.accent;
+                        enabled: root.has-site && !root.private-window;
+                        checked: root.keep-cookies;
+                        clicked => { root.toggle-keep-cookies(); }
+                    }
+                }
+
+                if root.has-site: VerticalLayout {
+                    spacing: 6px;
+                    Rectangle { height: 1px; background: #19171e; }
+                    Text { text: "Site settings"; font-size: 12px; font-weight: 600; color: #f7f7f7; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 25px;
+                        Text {
+                            text: "Zoom";
+                            color: #dddddd;
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        PanelButton { label: "−"; clicked => { root.adjust-zoom(-1); } }
+                        PanelButton { label: root.page-zoom + "%"; clicked => { root.adjust-zoom(0); } }
+                        PanelButton { label: "+"; clicked => { root.adjust-zoom(1); } }
+                    }
+                    ShieldSetting {
+                        label: "Force dark";
+                        accent: root.accent;
+                        enabled: true;
+                        checked: root.force-dark;
+                        clicked => { root.toggle-dark(); }
+                    }
+                    for permission in root.permissions: HorizontalLayout {
+                        spacing: 6px;
+                        height: 26px;
+                        Text {
+                            text: permission.label;
+                            color: #dddddd;
+                            font-size: 11.5px;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: permission.allow ? "Allowed" : "Blocked";
+                            color: permission.allow ? #34c7b6 : #ffa2a8;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        PanelButton { label: "Reset"; clicked => { root.reset-permission(permission.key); } }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 12px;
+                    Rectangle { height: 1px; background: #19171e; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: root.update-failed ? "Filter list update failed" : root.list-age;
+                                font-size: 11.5px;
+                                color: root.update-failed ? #ffa2a8 : #777777;
+                                overflow: elide;
+                            }
+                            Text { text: root.rule-count; font-size: 11px; color: #777777; }
+                        }
+                        Rectangle {
+                            width: 82px;
+                            height: 25px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 6px;
+                            border-width: 1px;
+                            border-color: update.has-hover ? #7cb7ff80 : #7cb7ff40;
+                            background: update.has-hover ? #7cb7ff1a : transparent;
+                            opacity: root.updating ? 0.6 : 1;
+                            accessible-role: button;
+                            accessible-label: update-label.text;
+                            accessible-action-default => { if (!root.updating) { root.update-lists(); } }
+                            update-label := Text {
+                                text: root.updating ? "Updating\u{2026}" : "Update now";
+                                font-size: 11.5px;
+                                font-weight: 500;
+                                color: #7cb7ff;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            update := TouchArea {
+                                enabled: !root.updating;
+                                mouse-cursor: pointer;
+                                clicked => { root.update-lists(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

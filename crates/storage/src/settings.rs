@@ -1,0 +1,407 @@
+//! M6: browser settings for manul://settings, stored in the M4 `prefs`
+//! key/value table (no schema change).
+//!
+//! Keys live under `settings.`; a missing or invalid value falls back per
+//! field to `Settings::default()`.
+
+use std::{path::PathBuf, time::Duration};
+
+use crate::{Result, SessionStore};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Startup {
+    #[default]
+    RestoreSession,
+    NewTab,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SearchEngine {
+    #[default]
+    Brave,
+    DuckDuckGo,
+    Startpage,
+    Google,
+    /// A validated `https://` template containing exactly one `{}`.
+    Custom(String),
+}
+
+impl SearchEngine {
+    /// Search URL template; `{}` is replaced by the percent-encoded terms.
+    pub fn template(&self) -> &str {
+        match self {
+            Self::Brave => "https://search.brave.com/search?q={}",
+            Self::DuckDuckGo => "https://duckduckgo.com/?q={}",
+            Self::Startpage => "https://www.startpage.com/do/search?q={}",
+            Self::Google => "https://www.google.com/search?q={}",
+            Self::Custom(template) => template,
+        }
+    }
+
+    /// Check a custom template: `https://`, a host, exactly one `{}` outside
+    /// the host, no whitespace or control characters, at most 2048 characters.
+    /// `Err` is a user-facing message.
+    pub fn validate_custom(template: &str) -> std::result::Result<(), String> {
+        const SCHEME: &str = "https://";
+        if template.chars().count() > MAX_TEMPLATE_CHARS {
+            return Err(format!(
+                "Keep the address under {MAX_TEMPLATE_CHARS} characters."
+            ));
+        }
+        if template
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err("The address can't contain spaces or control characters.".into());
+        }
+        let Some(rest) = template
+            .get(..SCHEME.len())
+            .filter(|prefix| prefix.eq_ignore_ascii_case(SCHEME))
+            .map(|_| &template[SCHEME.len()..])
+        else {
+            return Err("The address must start with https://".into());
+        };
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        if authority.is_empty() {
+            return Err("Add a website name after https://".into());
+        }
+        if authority.contains(['{', '}']) {
+            return Err("Put {} in the path or query, not in the website name.".into());
+        }
+        if authority.contains('@') {
+            return Err("The address can't contain a username or password.".into());
+        }
+        match template.matches("{}").count() {
+            1 => Ok(()),
+            0 => Err("Add {} where the search terms go.".into()),
+            _ => Err("Use {} only once.".into()),
+        }
+    }
+}
+
+const MAX_TEMPLATE_CHARS: usize = 2048;
+/// One week; anything longer is treated as invalid.
+const MAX_MINUTES: u64 = 7 * 24 * 60;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    pub startup: Startup,
+    pub search: SearchEngine,
+    /// Suspend inactive tabs after this long (`None` = never).
+    pub suspend_after: Option<Duration>,
+    /// Discard inactive tabs after this long (`None` = never). When both are
+    /// set, `discard_after` is greater than `suspend_after`.
+    pub discard_after: Option<Duration>,
+    /// Download folder (`None` = the Windows Downloads folder).
+    pub download_dir: Option<PathBuf>,
+    /// Show a save dialog for every download.
+    pub ask_download: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            startup: Startup::RestoreSession,
+            search: SearchEngine::Brave,
+            suspend_after: Some(Duration::from_secs(5 * 60)),
+            discard_after: Some(Duration::from_secs(30 * 60)),
+            download_dir: None,
+            ask_download: false,
+        }
+    }
+}
+
+impl Settings {
+    /// Check the values a user can set. `Err` is a user-facing message.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if let SearchEngine::Custom(template) = &self.search {
+            SearchEngine::validate_custom(template)?;
+        }
+        for after in [self.suspend_after, self.discard_after]
+            .into_iter()
+            .flatten()
+        {
+            if after.is_zero() || after.as_secs() > MAX_MINUTES * 60 {
+                return Err("Choose a time between 1 minute and 1 week.".into());
+            }
+        }
+        if let (Some(suspend), Some(discard)) = (self.suspend_after, self.discard_after)
+            && discard <= suspend
+        {
+            return Err("Discard tabs later than you put them to sleep.".into());
+        }
+        Ok(())
+    }
+}
+
+const KEY_STARTUP: &str = "settings.startup";
+const KEY_SEARCH: &str = "settings.search";
+const KEY_SEARCH_CUSTOM: &str = "settings.search_custom";
+const KEY_SUSPEND: &str = "settings.suspend_minutes";
+const KEY_DISCARD: &str = "settings.discard_minutes";
+const KEY_DOWNLOAD_DIR: &str = "settings.download_dir";
+const KEY_ASK_DOWNLOAD: &str = "settings.ask_download";
+const NEVER: &str = "never";
+
+fn minutes_value(after: Option<Duration>) -> String {
+    after.map_or_else(|| NEVER.into(), |after| (after.as_secs() / 60).to_string())
+}
+
+/// `Some(None)` = never, `Some(Some(_))` = a duration, `None` = missing/invalid.
+fn parse_minutes(value: Option<String>) -> Option<Option<Duration>> {
+    let value = value?;
+    if value == NEVER {
+        return Some(None);
+    }
+    let minutes: u64 = value
+        .parse()
+        .ok()
+        .filter(|m| (1..=MAX_MINUTES).contains(m))?;
+    Some(Some(Duration::from_secs(minutes * 60)))
+}
+
+impl SessionStore {
+    /// Saved settings; missing or invalid values fall back to the defaults.
+    pub fn settings(&self) -> Result<Settings> {
+        let mut settings = Settings::default();
+        if self.pref(KEY_STARTUP)?.as_deref() == Some("new-tab") {
+            settings.startup = Startup::NewTab;
+        }
+        settings.search = match self.pref(KEY_SEARCH)?.as_deref() {
+            Some("duckduckgo") => SearchEngine::DuckDuckGo,
+            Some("startpage") => SearchEngine::Startpage,
+            Some("google") => SearchEngine::Google,
+            Some("custom") => self
+                .pref(KEY_SEARCH_CUSTOM)?
+                .filter(|template| SearchEngine::validate_custom(template).is_ok())
+                .map_or(SearchEngine::Brave, SearchEngine::Custom),
+            _ => SearchEngine::Brave,
+        };
+        // A saved threshold counts only if the resulting pair is valid.
+        let suspend = parse_minutes(self.pref(KEY_SUSPEND)?);
+        let discard = parse_minutes(self.pref(KEY_DISCARD)?);
+        let candidate = Settings {
+            suspend_after: suspend.unwrap_or(settings.suspend_after),
+            discard_after: discard.unwrap_or(settings.discard_after),
+            ..Settings::default()
+        };
+        if candidate.validate().is_ok() {
+            settings.suspend_after = candidate.suspend_after;
+            settings.discard_after = candidate.discard_after;
+        }
+        settings.download_dir = self
+            .pref(KEY_DOWNLOAD_DIR)?
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from);
+        settings.ask_download = self.pref(KEY_ASK_DOWNLOAD)?.as_deref() == Some("1");
+        Ok(settings)
+    }
+
+    /// Save settings. Invalid values are rejected before anything is written;
+    /// callers show `Settings::validate`'s message first.
+    pub fn set_settings(&self, settings: &Settings) -> Result<()> {
+        use serde::de::Error as _;
+        settings
+            .validate()
+            .map_err(|message| crate::StorageError::Json(serde_json::Error::custom(message)))?;
+        self.set_pref(
+            KEY_STARTUP,
+            match settings.startup {
+                Startup::RestoreSession => "restore",
+                Startup::NewTab => "new-tab",
+            },
+        )?;
+        let (engine, custom) = match &settings.search {
+            SearchEngine::Brave => ("brave", None),
+            SearchEngine::DuckDuckGo => ("duckduckgo", None),
+            SearchEngine::Startpage => ("startpage", None),
+            SearchEngine::Google => ("google", None),
+            SearchEngine::Custom(template) => ("custom", Some(template.as_str())),
+        };
+        self.set_pref(KEY_SEARCH, engine)?;
+        if let Some(template) = custom {
+            self.set_pref(KEY_SEARCH_CUSTOM, template)?;
+        }
+        self.set_pref(KEY_SUSPEND, &minutes_value(settings.suspend_after))?;
+        self.set_pref(KEY_DISCARD, &minutes_value(settings.discard_after))?;
+        self.set_pref(
+            KEY_DOWNLOAD_DIR,
+            &settings
+                .download_dir
+                .as_ref()
+                .map_or_else(String::new, |dir| dir.to_string_lossy().into_owned()),
+        )?;
+        self.set_pref(
+            KEY_ASK_DOWNLOAD,
+            if settings.ask_download { "1" } else { "0" },
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> SessionStore {
+        SessionStore::open_in_memory().unwrap()
+    }
+
+    fn minutes(m: u64) -> Option<Duration> {
+        Some(Duration::from_secs(m * 60))
+    }
+
+    #[test]
+    fn defaults_on_empty_db() {
+        assert_eq!(store().settings().unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn round_trip() {
+        let store = store();
+        let settings = Settings {
+            startup: Startup::NewTab,
+            search: SearchEngine::Custom("https://example.com/s?q={}&x=1".into()),
+            suspend_after: minutes(10),
+            discard_after: minutes(120),
+            download_dir: Some(PathBuf::from("D:\\Downloads")),
+            ask_download: true,
+        };
+        store.set_settings(&settings).unwrap();
+        assert_eq!(store.settings().unwrap(), settings);
+        for search in [
+            SearchEngine::Brave,
+            SearchEngine::DuckDuckGo,
+            SearchEngine::Startpage,
+            SearchEngine::Google,
+        ] {
+            let settings = Settings {
+                search,
+                ..Settings::default()
+            };
+            store.set_settings(&settings).unwrap();
+            assert_eq!(store.settings().unwrap(), settings);
+        }
+    }
+
+    #[test]
+    fn never_values_round_trip() {
+        let store = store();
+        for (suspend_after, discard_after) in
+            [(None, None), (None, minutes(30)), (minutes(5), None)]
+        {
+            let settings = Settings {
+                suspend_after,
+                discard_after,
+                ..Settings::default()
+            };
+            store.set_settings(&settings).unwrap();
+            assert_eq!(store.settings().unwrap(), settings);
+        }
+    }
+
+    #[test]
+    fn valid_templates() {
+        for template in [
+            "https://example.com/search?q={}",
+            "https://example.com/{}",
+            "https://example.com?q={}",
+            "HTTPS://example.com/?q={}",
+        ] {
+            assert_eq!(
+                SearchEngine::validate_custom(template),
+                Ok(()),
+                "{template}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_templates() {
+        let too_long = format!("https://example.com/?q={{}}{}", "a".repeat(2048));
+        for template in [
+            "javascript:alert({})",
+            "http://example.com/?q={}",
+            "https://",
+            "https:///?q={}",
+            "https://example.com/?q=",
+            "https://example.com/?q={}&r={}",
+            "https://{}.example.com/",
+            "https://example.com{}/",
+            "https://example.com/?q={} x",
+            "https://exa mple.com/?q={}",
+            "https://example.com/?q={}\n",
+            "https://example.com/\u{7}?q={}",
+            "https://user@example.com/?q={}",
+            "example.com/?q={}",
+            "",
+            too_long.as_str(),
+        ] {
+            assert!(
+                SearchEngine::validate_custom(template).is_err(),
+                "{template:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_before_writing() {
+        let store = store();
+        let bad = Settings {
+            search: SearchEngine::Custom("http://example.com/?q={}".into()),
+            ..Settings::default()
+        };
+        assert!(store.set_settings(&bad).is_err());
+        assert_eq!(store.pref(KEY_SEARCH).unwrap(), None);
+    }
+
+    #[test]
+    fn threshold_ordering() {
+        let ok = Settings {
+            suspend_after: minutes(10),
+            discard_after: minutes(30),
+            ..Settings::default()
+        };
+        assert!(ok.validate().is_ok());
+        for (suspend, discard) in [(30, 30), (30, 10)] {
+            let bad = Settings {
+                suspend_after: minutes(suspend),
+                discard_after: minutes(discard),
+                ..Settings::default()
+            };
+            assert!(bad.validate().is_err());
+            assert!(store().set_settings(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn invalid_stored_values_fall_back_per_field() {
+        let store = store();
+        store.set_pref(KEY_STARTUP, "bogus").unwrap();
+        store.set_pref(KEY_SEARCH, "custom").unwrap();
+        store.set_pref(KEY_SEARCH_CUSTOM, "javascript:{}").unwrap();
+        store.set_pref(KEY_SUSPEND, "abc").unwrap();
+        store.set_pref(KEY_DISCARD, "0").unwrap();
+        store.set_pref(KEY_ASK_DOWNLOAD, "1").unwrap();
+        store.set_pref(KEY_DOWNLOAD_DIR, "D:\\Saved").unwrap();
+        let settings = store.settings().unwrap();
+        let defaults = Settings::default();
+        assert_eq!(settings.startup, defaults.startup);
+        assert_eq!(settings.search, defaults.search);
+        assert_eq!(settings.suspend_after, defaults.suspend_after);
+        assert_eq!(settings.discard_after, defaults.discard_after);
+        // Valid fields are kept.
+        assert!(settings.ask_download);
+        assert_eq!(settings.download_dir, Some(PathBuf::from("D:\\Saved")));
+    }
+
+    #[test]
+    fn invalid_stored_pair_falls_back() {
+        let store = store();
+        store.set_pref(KEY_SUSPEND, "60").unwrap();
+        store.set_pref(KEY_DISCARD, "30").unwrap();
+        let settings = store.settings().unwrap();
+        assert_eq!(settings.suspend_after, Settings::default().suspend_after);
+        assert_eq!(settings.discard_after, Settings::default().discard_after);
+    }
+}

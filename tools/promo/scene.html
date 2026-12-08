@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Manul v0.1.0 promo</title>
+<!--
+  Deterministic promo scene. No network, no CSS animations, no rAF timing:
+  every visual is a pure function of window.seek(tSeconds). render.js calls
+  seek(i / 30) for i = 0..1019 and screenshots the 1920x1080 stage.
+  Fonts and marks are loaded from the repo by relative path.
+-->
+<style>
+@font-face { font-family: Inter; font-weight: 400; src: url(../../crates/ui/assets/fonts/Inter-Regular.ttf); }
+@font-face { font-family: Inter; font-weight: 500; src: url(../../crates/ui/assets/fonts/Inter-Medium.ttf); }
+@font-face { font-family: Inter; font-weight: 600; src: url(../../crates/ui/assets/fonts/Inter-SemiBold.ttf); }
+@font-face { font-family: Inter; font-weight: 700; src: url(../../crates/ui/assets/fonts/Inter-Bold.ttf); }
+
+:root {
+  --bg: #111520;
+  --primary: #2D5B8A;
+  --teal: #34C7B6;
+  --blue: #7CB7FF;
+  --lav: #BDA0FF;
+  --ink-display: #F3F5F8;
+  --ink: #D6DAE2;
+  --ink-2: #A3AAB8;
+  --ink-3: #828A9C;
+  --brave: #4B5366;
+  /* real chrome grounds (design/main-window.html) */
+  --c-chrome: #050406;
+  --c-window: #0d0c0e;
+  --c-surface: #121013;
+  --c-tab: #0b0a0c;
+  --c-border: #19171e;
+  --c-border-mid: #24212b;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+body { font-family: Inter, 'Segoe UI', sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+#stage {
+  position: relative; width: 1920px; height: 1080px; overflow: hidden;
+  background:
+    radial-gradient(1400px 700px at 50% -8%, rgba(45, 91, 138, 0.30), rgba(45, 91, 138, 0) 70%),
+    var(--bg);
+}
+.scene { position: absolute; inset: 0; visibility: hidden; transform-origin: 50% 50%; }
+.abs { position: absolute; }
+.tnum { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+svg { display: block; }
+
+/* ---------- type ---------- */
+.h-xl { font-size: 168px; font-weight: 700; letter-spacing: -0.04em; color: var(--ink-display); line-height: 1; }
+.h-l  { font-size: 72px; font-weight: 600; letter-spacing: -0.03em; color: var(--ink-display); line-height: 1.08; }
+.sub  { font-size: 38px; font-weight: 400; color: var(--ink-2); letter-spacing: -0.01em; line-height: 1.3; }
+.foot { font-size: 24px; color: var(--ink-3); letter-spacing: 0; }
+
+/* ---------- browser chrome (natural sizes from design/main-window.html; scaled by wrapper) ---------- */
+.win {
+  position: absolute; left: 0; top: 0; background: var(--c-window);
+  border: 1px solid var(--c-border-mid); border-radius: 10px; overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), 0 4px 14px rgba(0, 0, 0, 0.35);
+  display: flex; flex-direction: column;
+}
+.strip { height: 42px; background: var(--c-chrome); display: flex; align-items: flex-end; padding-left: 12px; gap: 6px; border-bottom: 1px solid #131117; flex-shrink: 0; position: relative; }
+.brand { display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 10px 0 4px; margin-bottom: 4px; flex-shrink: 0; }
+.brand img { width: 24px; height: auto; }
+.wm { font-size: 16px; font-weight: 700; letter-spacing: -0.6px; color: #f7f7f7; }
+.pbadge { height: 24px; margin-bottom: 9px; padding: 0 9px; border-radius: 6px; background: rgba(189,160,255,.14); border: 1px solid rgba(189,160,255,.34); color: var(--lav); font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.tabs { display: flex; align-items: flex-end; gap: 5px; flex: 1; min-width: 0; height: 100%; padding-top: 6px; position: relative; }
+.tab { height: 34px; width: 168px; padding: 0 10px; border-radius: 8px 8px 0 0; background: var(--c-tab); color: #88868f; display: flex; align-items: center; gap: 8px; border: 1px solid transparent; border-bottom: none; position: relative; flex-shrink: 0; }
+.tab.active { background: var(--c-window); color: #f7f7f7; border-color: var(--c-border); z-index: 2; }
+.tab .fav { width: 16px; height: 16px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; color: #0d0c0e; flex-shrink: 0; }
+.tab .tt { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.tab.active .tt { font-weight: 500; }
+.tab .x { color: #6b6872; flex-shrink: 0; }
+.tab .cdot { width: 6px; height: 6px; border-radius: 3px; flex-shrink: 0; }
+.tab .cline { position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; }
+.newtab { width: 28px; height: 28px; margin-bottom: 4px; color: #88868f; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.winctl { display: flex; height: 100%; flex-shrink: 0; margin-left: 8px; }
+.winctl span { width: 44px; height: 100%; display: inline-flex; align-items: center; justify-content: center; color: #9e9ca6; }
+.toolbar { height: 48px; background: var(--c-window); border-bottom: 1px solid var(--c-border); display: flex; align-items: center; padding: 0 12px; gap: 8px; flex-shrink: 0; }
+.ib { width: 32px; height: 32px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: #dddddd; flex-shrink: 0; }
+.ib.dim { color: #46444c; }
+.addr { flex: 1; height: 34px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 8px; display: flex; align-items: center; padding: 0 10px; gap: 8px; font-size: 13px; color: #dddddd; overflow: hidden; }
+.addr .host { color: #f7f7f7; }
+.addr .path { color: #777; }
+.caret { display: inline-block; width: 1.5px; height: 15px; background: var(--teal); margin-left: 1px; vertical-align: -2px; }
+.shbtn { height: 30px; padding: 0 9px 0 7px; border-radius: 7px; display: inline-flex; align-items: center; gap: 6px; background: rgba(52,199,182,.12); border: 1px solid rgba(52,199,182,.28); color: var(--teal); font-size: 12px; font-weight: 600; flex-shrink: 0; }
+.content { flex: 1; position: relative; background: var(--c-window); overflow: hidden; }
+
+/* ---------- S2 callouts ---------- */
+.callout { position: absolute; border-radius: 8px; border: 2px solid; }
+.callout .lbl { position: absolute; right: 10px; top: -15px; height: 28px; padding: 0 10px; border-radius: 7px; font-size: 15px; font-weight: 600; display: inline-flex; align-items: center; background: var(--c-window); border: 1.5px solid; white-space: nowrap; }
+
+/* ---------- S3 chart ---------- */
+.row-label { font-size: 36px; font-weight: 600; color: var(--ink-display); letter-spacing: -0.02em; }
+.bar { position: absolute; height: 46px; border-radius: 0 4px 4px 0; }
+.val { position: absolute; font-size: 32px; font-weight: 600; white-space: nowrap; line-height: 46px; }
+.val small { font-size: 22px; font-weight: 500; color: var(--ink-3); margin-left: 6px; }
+.delta { position: absolute; height: 40px; padding: 0 14px; border-radius: 999px; background: rgba(52,199,182,.13); border: 1px solid rgba(52,199,182,.35); color: var(--teal); font-size: 22px; font-weight: 600; display: inline-flex; align-items: center; white-space: nowrap; }
+.legend { display: flex; gap: 36px; font-size: 28px; font-weight: 500; color: var(--ink); }
+.legend span { display: inline-flex; align-items: center; gap: 12px; }
+.legend i { width: 22px; height: 22px; border-radius: 4px; display: inline-block; }
+
+/* ---------- S4 shields ---------- */
+.panel { position: absolute; background: #151925; border: 1px solid #262b3a; border-radius: 18px; box-shadow: 0 30px 70px rgba(0,0,0,.45), 0 4px 14px rgba(0,0,0,.3); overflow: hidden; }
+.p-head { display: flex; align-items: center; gap: 16px; padding: 28px 32px 24px; border-bottom: 1px solid #232838; }
+.p-title { font-size: 30px; font-weight: 600; color: var(--ink-display); letter-spacing: -0.01em; }
+.p-site { font-size: 22px; color: var(--ink-3); margin-top: 2px; }
+.toggle { margin-left: auto; width: 64px; height: 36px; border-radius: 18px; background: var(--teal); position: relative; }
+.toggle::after { content: ''; position: absolute; right: 4px; top: 4px; width: 28px; height: 28px; border-radius: 14px; background: #0d1a1a; }
+.counters { display: flex; gap: 20px; padding: 28px 32px 8px; }
+.ctile { flex: 1; background: #1a1f2d; border: 1px solid #262b3a; border-radius: 12px; padding: 20px 24px 22px; }
+.cnum { font-size: 84px; font-weight: 700; letter-spacing: -0.03em; color: var(--ink-display); line-height: 1; }
+.clbl { font-size: 24px; color: var(--ink-2); margin-top: 10px; display: flex; align-items: center; gap: 10px; }
+.clbl i { width: 12px; height: 12px; border-radius: 6px; display: inline-block; }
+.p-sec { font-size: 22px; color: var(--ink-3); padding: 22px 32px 10px; font-weight: 500; }
+.brow { display: flex; align-items: center; height: 62px; margin: 0 20px; padding: 0 12px; border-top: 1px solid #20253360; font-size: 26px; color: var(--ink); gap: 14px; }
+.brow .dom { flex: 1; }
+.chip { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 19px; font-weight: 600; display: inline-flex; align-items: center; }
+.chip.ad { background: rgba(189,160,255,.13); color: var(--lav); border: 1px solid rgba(189,160,255,.3); }
+.chip.tr { background: rgba(124,183,255,.12); color: var(--blue); border: 1px solid rgba(124,183,255,.3); }
+
+/* ---------- S5 zapper page ---------- */
+.keycap-row { display: flex; align-items: center; gap: 14px; }
+.kc { height: 64px; min-width: 64px; padding: 0 22px; border-radius: 12px; background: #1b2030; border: 1px solid #2d3447; border-bottom-width: 4px; font-size: 30px; font-weight: 600; color: var(--ink-display); display: inline-flex; align-items: center; justify-content: center; }
+.kplus { font-size: 30px; color: var(--ink-3); font-weight: 500; }
+.site-nav { position: absolute; left: 0; right: 0; top: 0; height: 52px; display: flex; align-items: center; padding: 0 32px; gap: 26px; border-bottom: 1px solid #1c1a21; font-size: 14px; color: #a9a7ae; }
+.site-nav b { color: #f2f2f2; font-size: 17px; font-weight: 700; letter-spacing: -0.3px; margin-right: auto; }
+.banner { position: absolute; left: 32px; right: 32px; top: 76px; height: 112px; border-radius: 10px; background: #1f1b2b; border: 1px solid #2d2740; display: flex; align-items: center; padding: 0 28px; gap: 20px; transform-origin: 50% 0; }
+.banner .bt { font-size: 22px; font-weight: 700; color: #ece6ff; letter-spacing: -0.4px; }
+.banner .bs { font-size: 14px; color: #a99fc4; margin-top: 4px; }
+.banner .bb { margin-left: auto; height: 40px; padding: 0 18px; border-radius: 8px; background: var(--lav); color: #1a1528; font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; }
+.banner .bx { width: 30px; height: 30px; border-radius: 6px; color: #7d7496; display: inline-flex; align-items: center; justify-content: center; }
+.article { position: absolute; left: 32px; right: 32px; top: 212px; }
+.article h3 { font-size: 30px; font-weight: 700; color: #f2f2f2; letter-spacing: -0.6px; }
+.article .meta { font-size: 13px; color: #8a8890; margin: 8px 0 18px; }
+.line { height: 11px; border-radius: 6px; background: #1d1b22; margin-bottom: 12px; }
+.zhl { position: absolute; border: 2.5px solid var(--teal); border-radius: 12px; background: rgba(52,199,182,.10); pointer-events: none; }
+.ztag { position: absolute; height: 28px; padding: 0 10px; border-radius: 6px; background: var(--teal); color: #08201d; font-family: 'Cascadia Code', Consolas, monospace; font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; white-space: nowrap; }
+.zhint { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); height: 34px; padding: 0 14px; border-radius: 8px; background: #10201f; border: 1px solid rgba(52,199,182,.4); color: #bdeee8; font-size: 14px; font-weight: 500; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.toast { position: absolute; height: 72px; padding: 0 28px 0 22px; border-radius: 14px; background: #1b2030; border: 1px solid #2d3447; box-shadow: 0 18px 40px rgba(0,0,0,.45); display: inline-flex; align-items: center; gap: 14px; font-size: 28px; font-weight: 600; color: var(--ink-display); white-space: nowrap; }
+#cursor { position: absolute; left: 0; top: 0; width: 34px; height: 46px; transform-origin: 3px 3px; filter: drop-shadow(0 3px 6px rgba(0,0,0,.5)); }
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <!-- ============ S1 intro ============ -->
+  <div class="scene" id="s1">
+    <img id="s1mark" class="abs" src="../../assets/manul-mark.svg" style="width:300px; left:810px; top:250px" alt="">
+    <div id="s1word" class="abs h-xl" style="left:0; right:0; top:520px; text-align:center">Manul</div>
+    <div id="s1tag" class="abs sub" style="left:0; right:0; top:724px; text-align:center; font-size:46px">A Windows browser built to stay light.</div>
+  </div>
+
+  <!-- ============ S2 chrome assembles ============ -->
+  <div class="scene" id="s2">
+    <div id="s2wrap" class="abs" style="left:280px; top:70px; width:1008px; height:548px; transform-origin:0 0"></div>
+    <div id="s2cap" class="abs" style="left:0; right:0; top:880px; text-align:center; font-size:48px; font-weight:600; letter-spacing:-0.02em; color:var(--ink-display)">
+      Native <span style="color:var(--teal)">Slint UI</span><span style="color:var(--ink-3); padding:0 22px">·</span>Chromium <span style="color:var(--blue)">WebView2</span> engine
+    </div>
+  </div>
+
+  <!-- ============ S3 RAM chart ============ -->
+  <div class="scene" id="s3">
+    <div id="s3h" class="abs h-l" style="left:200px; top:118px">Less memory at every tab count</div>
+    <div id="s3leg" class="abs legend" style="left:200px; top:226px">
+      <span><i style="background:var(--teal)"></i>Manul</span>
+      <span><i style="background:var(--brave)"></i>Brave</span>
+      <span style="color:var(--ink-3); font-weight:400">Private working set, MiB</span>
+    </div>
+    <div id="s3band" class="abs" style="left:176px; top:660px; width:1568px; height:146px; border-radius:16px; background:rgba(52,199,182,.06); border:1px solid rgba(52,199,182,.16)"></div>
+    <div id="s3rows"></div>
+    <div id="s3foot" class="abs foot" style="left:200px; top:952px">Median of 5 runs, Windows 11, Brave 158. Method: docs/memory.md</div>
+  </div>
+
+  <!-- ============ S4 Shields ============ -->
+  <div class="scene" id="s4">
+    <div id="s4h" class="abs" style="left:200px; top:330px; width:680px">
+      <div style="display:flex; align-items:center; gap:24px">
+        <svg width="84" height="96" viewBox="0 0 24 27" fill="none"><path d="M12 1.5L2.5 5v7.2c0 6.1 4 11 9.5 13.3 5.5-2.3 9.5-7.2 9.5-13.3V5L12 1.5z" fill="rgba(52,199,182,.14)" stroke="#34C7B6" stroke-width="1.6" stroke-linejoin="round"/><path d="M7.8 13.6l2.9 2.9 5.6-5.8" stroke="#34C7B6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div class="h-xl" style="font-size:104px">Shields</div>
+      </div>
+      <div class="sub" style="margin-top:28px">Ads and trackers blocked<br>before they load.</div>
+    </div>
+    <div id="s4panel" class="panel" style="left:1000px; top:150px; width:720px">
+      <div class="p-head">
+        <svg width="40" height="45" viewBox="0 0 24 27" fill="none"><path d="M12 1.5L2.5 5v7.2c0 6.1 4 11 9.5 13.3 5.5-2.3 9.5-7.2 9.5-13.3V5L12 1.5z" fill="rgba(52,199,182,.14)" stroke="#34C7B6" stroke-width="1.8" stroke-linejoin="round"/></svg>
+        <div><div class="p-title">Shields up</div><div class="p-site">news.example</div></div>
+        <div class="toggle"></div>
+      </div>
+      <div class="counters">
+        <div class="ctile"><div id="cAds" class="cnum tnum">0</div><div class="clbl"><i style="background:var(--lav)"></i>Ads blocked</div></div>
+        <div class="ctile"><div id="cTr" class="cnum tnum">0</div><div class="clbl"><i style="background:var(--blue)"></i>Trackers blocked</div></div>
+      </div>
+      <div class="p-sec">Blocked on this page</div>
+      <div id="s4list" style="padding-bottom:18px"></div>
+    </div>
+  </div>
+
+  <!-- ============ S5 Element Zapper ============ -->
+  <div class="scene" id="s5">
+    <div id="s5h" class="abs h-l" style="left:339px; top:72px">Element Zapper</div>
+    <div id="s5keys" class="abs keycap-row" style="right:339px; top:72px">
+      <span class="kc" id="k1">Alt</span><span class="kplus">+</span><span class="kc" id="k2">Shift</span><span class="kplus">+</span><span class="kc" id="k3">Z</span>
+    </div>
+    <div id="s5wrap" class="abs" style="left:339px; top:184px; width:920px; height:560px; transform-origin:0 0"></div>
+    <div id="s5toast" class="toast" style="left:0; top:960px">
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="rgba(52,199,182,.16)" stroke="#34C7B6" stroke-width="1.6"/><path d="M7.5 12.3l3 3 6-6.2" stroke="#34C7B6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Element hidden
+    </div>
+    <svg id="cursor" viewBox="0 0 24 32"><path d="M2 2v24.5l6.6-6.1 4.3 9.6 4.2-1.9-4.2-9.4H21L2 2z" fill="#fff" stroke="#111520" stroke-width="1.6" stroke-linejoin="round"/></svg>
+  </div>
+
+  <!-- ============ S6 containers + tabs ============ -->
+  <div class="scene" id="s6">
+    <div id="s6h" class="abs h-l" style="left:0; right:0; top:200px; text-align:center">Containers and private windows</div>
+    <div id="s6s" class="abs sub" style="left:0; right:0; top:302px; text-align:center">A tab strip that stays out of your way.</div>
+    <div id="s6main" class="abs" style="left:135px; top:470px; width:1100px; height:42px; transform-origin:0 0"></div>
+    <div id="s6leg" class="abs legend" style="left:0; right:0; top:580px; justify-content:center; font-size:26px; gap:40px">
+      <span><i style="background:var(--blue); border-radius:50%; width:16px; height:16px"></i>Work</span>
+      <span><i style="background:var(--lav); border-radius:50%; width:16px; height:16px"></i>Shopping</span>
+      <span><i style="background:var(--primary); border-radius:50%; width:16px; height:16px"></i>Banking</span>
+    </div>
+    <div id="s6priv" class="abs" style="left:540px; top:730px; width:560px; height:42px; transform-origin:0 0"></div>
+  </div>
+
+  <!-- ============ S7 outro ============ -->
+  <div class="scene" id="s7">
+    <img id="s7mark" class="abs" src="../../assets/manul-mark.svg" style="width:220px; left:850px; top:230px" alt="">
+    <div id="s7t" class="abs h-xl" style="left:0; right:0; top:420px; text-align:center; font-size:140px">Manul <span style="color:var(--teal)">v0.1.0</span></div>
+    <div id="s7s" class="abs sub" style="left:0; right:0; top:610px; text-align:center; font-size:44px; color:var(--ink)">Free &amp; open source<span style="color:var(--ink-3); padding:0 20px">·</span>GPL-3.0</div>
+    <div id="s7u" class="abs" style="left:0; right:0; top:716px; text-align:center">
+      <span style="display:inline-flex; align-items:center; gap:16px; height:72px; padding:0 30px; border-radius:16px; background:rgba(124,183,255,.08); border:1px solid rgba(124,183,255,.26); font-size:36px; font-weight:500; color:var(--blue)">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="#7CB7FF"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.4 11.4 0 0 1 6 0C17.6 4.7 18.6 5 18.6 5c.7 1.7.3 2.9.1 3.2.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg>
+        github.com/Chammy01/manul-browser
+      </span>
+    </div>
+  </div>
+
+</div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const C = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x);
+const P = (t, a, d) => C((t - a) / d);                 // progress from a over d seconds
+const eo = p => (p >= 1 ? 1 : 1 - Math.pow(2, -10 * p)); // expo out
+const eq = p => 1 - Math.pow(1 - p, 4);                  // quart out
+const eio = p => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+const ei = p => p * p * p;
+const L = (a, b, p) => a + (b - a) * p;
+const FPS = 30, DURATION = 34;
+
+// Reveal: opacity + translate + bounded blur, expo-out.
+function rev(el, t, t0, o = {}) {
+  const d = o.d ?? 0.7, y = o.y ?? 26, x = o.x ?? 0, blur = o.blur ?? 6, s = o.s ?? 1;
+  const p = eo(P(t, t0, d));
+  el.style.opacity = p;
+  el.style.transform = `translate(${x * (1 - p)}px, ${y * (1 - p)}px) scale(${L(s, 1, p)})` + (o.extra || '');
+  el.style.filter = blur && p < 1 ? `blur(${(blur * (1 - p)).toFixed(2)}px)` : 'none';
+  return p;
+}
+// Scene envelope: in = expo, out = cubic-in with blur; dip to background between scenes.
+function scene(el, t, a, b, o = {}) {
+  const inD = o.inD ?? 0.5, outD = o.outD ?? 0.42;
+  if (t < a || t >= b) { el.style.visibility = 'hidden'; return false; }
+  el.style.visibility = 'visible';
+  const pi = o.noIn ? 1 : eo(P(t, a, inD));
+  const po = outD ? ei(P(t, b - outD, outD)) : 0;
+  el.style.opacity = pi * (1 - po);
+  el.style.transform = `scale(${L(1.015, 1, pi) * L(1, 0.975, po)})`;
+  const bl = (1 - pi) * 6 + po * 10;
+  el.style.filter = bl > 0.01 ? `blur(${bl.toFixed(2)}px)` : 'none';
+  return true;
+}
+
+// ---------- shared SVG icons ----------
+const I = {
+  x: '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+  plus: '<svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+  min: '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1"/></svg>',
+  max: '<svg width="10" height="10" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1"/></svg>',
+  close: '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1"/></svg>',
+  back: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  fwd: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  reload: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  lock: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="3" y="7" width="10" height="7" rx="1.5" stroke="#8a8890" stroke-width="1.4"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="#8a8890" stroke-width="1.4"/></svg>',
+  shield: '<svg width="13" height="14" viewBox="0 0 24 27" fill="none"><path d="M12 1.5L2.5 5v7.2c0 6.1 4 11 9.5 13.3 5.5-2.3 9.5-7.2 9.5-13.3V5L12 1.5z" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg>',
+  menu: '<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="3" cy="8" r="1.3" fill="currentColor"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="13" cy="8" r="1.3" fill="currentColor"/></svg>',
+  zap: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M9 1.5L3.5 9h4L7 14.5 12.5 7h-4L9 1.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+  mask: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-5 10-5 10 5 10 5-3 5-10 5-10-5-10-5z"/><circle cx="8.5" cy="12" r="1.5"/><circle cx="15.5" cy="12" r="1.5"/></svg>',
+};
+const CTR = { work: '#7CB7FF', shopping: '#BDA0FF', banking: '#2D5B8A' };
+function tabHTML(tb, i) {
+  const c = tb.ctr ? CTR[tb.ctr] : null;
+  return `<div class="tab${tb.active ? ' active' : ''}" data-i="${i}">` +
+    (c ? `<span class="cdot" style="background:${c}"></span>` : '') +
+    `<span class="fav" style="background:${tb.fc}">${tb.fl}</span><span class="tt">${tb.title}</span><span class="x">${I.x}</span>` +
+    (c ? `<span class="cline" style="background:${c}"></span>` : '') + `</div>`;
+}
+function stripHTML(tabs, o = {}) {
+  return `<div class="strip">` +
+    `<div class="brand"><img src="../../assets/${o.priv ? 'manul-mark-private' : 'manul-mark'}.svg" alt=""><span class="wm">Manul</span></div>` +
+    (o.priv ? `<div class="pbadge">${I.mask}<span>Private</span></div>` : '') +
+    `<div class="tabs">${tabs.map(tabHTML).join('')}<div class="newtab">${I.plus}</div></div>` +
+    `<div class="winctl"><span>${I.min}</span><span>${I.max}</span><span>${I.close}</span></div></div>`;
+}
+function toolbarHTML(url, blocked) {
+  return `<div class="toolbar"><span class="ib">${I.back}</span><span class="ib dim">${I.fwd}</span><span class="ib">${I.reload}</span>` +
+    `<div class="addr">${I.lock}<span class="url">${url}</span></div>` +
+    `<span class="shbtn">${I.shield}<span class="tnum">${blocked}</span></span><span class="ib">${I.menu}</span></div>`;
+}
+
+// ---------- S2 build ----------
+const S2_TABS = [
+  { title: 'New Tab', fl: 'M', fc: '#34C7B6', active: true },
+  { title: 'Rust Programming Language', fl: 'R', fc: '#e8a87c' },
+  { title: 'Wikipedia', fl: 'W', fc: '#d6d6d6' },
+];
+const S2_URL = 'manul://newtab';
+$('s2wrap').innerHTML =
+  `<div class="win" id="s2win" style="width:1008px; height:548px">` + stripHTML(S2_TABS) + toolbarHTML('', 0) +
+  `<div class="content" id="s2content">
+     <div id="s2ntp" style="position:absolute; left:0; right:0; top:84px; display:flex; flex-direction:column; align-items:center; gap:22px">
+       <img src="../../assets/manul-mark.svg" style="width:84px" alt="">
+       <div style="width:460px; height:44px; border-radius:22px; background:#121013; border:1px solid #24212b; display:flex; align-items:center; padding:0 18px; gap:10px; color:#8a8890; font-size:14px">
+         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="#8a8890" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="#8a8890" stroke-width="1.5" stroke-linecap="round"/></svg>Search or enter address</div>
+       <div style="display:flex; gap:18px; margin-top:8px">
+         ${[['D', '#7CB7FF', 'Docs'], ['M', '#BDA0FF', 'Mail'], ['N', '#34C7B6', 'News'], ['W', '#d6d6d6', 'Wiki'], ['C', '#e8a87c', 'Calendar']].map(([l, c, n]) =>
+           `<div class="tile" style="width:84px; display:flex; flex-direction:column; align-items:center; gap:8px"><div style="width:56px; height:56px; border-radius:12px; background:#121013; border:1px solid #1d1b22; display:flex; align-items:center; justify-content:center"><span style="width:26px; height:26px; border-radius:7px; background:${c}; color:#0d0c0e; font-weight:700; font-size:14px; display:flex; align-items:center; justify-content:center">${l}</span></div><span style="font-size:12px; color:#a9a7ae">${n}</span></div>`).join('')}
+       </div>
+     </div>
+   </div></div>
+   <div class="callout" id="co1" style="left:-6px; top:-6px; width:1020px; height:103px; border-color:#34C7B6"><span class="lbl" style="color:#34C7B6; border-color:#34C7B6">Slint UI</span></div>
+   <div class="callout" id="co2" style="left:-6px; top:101px; width:1020px; height:453px; border-color:#7CB7FF"><span class="lbl" style="color:#7CB7FF; border-color:#7CB7FF; top:auto; bottom:-15px">WebView2 engine</span></div>`;
+const S2 = {
+  win: $('s2win'), strip: $('s2win').querySelector('.strip'), toolbar: $('s2win').querySelector('.toolbar'),
+  tabs: [...$('s2win').querySelectorAll('.tab')], brand: $('s2win').querySelector('.brand'),
+  addr: $('s2win').querySelector('.addr'), url: $('s2win').querySelector('.url'), ntp: $('s2ntp'),
+  tiles: [...$('s2win').querySelectorAll('.tile')], co1: $('co1'), co2: $('co2'),
+  shnum: $('s2win').querySelector('.shbtn .tnum'),
+};
+
+// ---------- S3 build ----------
+const DATA = [
+  { label: '1 tab', m: 99.6, b: 143.7 },
+  { label: '5 tabs', m: 151.0, b: 279.1 },
+  { label: '10 tabs', m: 374.8, b: 559.5 },
+];
+const BAR_X = 470, BAR_MAX = 1080, MAX_MIB = 600, ROW_Y0 = 336, ROW_GAP = 172;
+const S3_T0 = [9.75, 10.55, 11.35];
+let rowsHTML = '';
+DATA.forEach((d, i) => {
+  const y = ROW_Y0 + i * ROW_GAP;
+  const pct = Math.round((1 - d.m / d.b) * 100);
+  rowsHTML += `<div class="abs row-label" id="rl${i}" style="left:200px; top:${y + 6}px">${d.label}</div>
+    <div class="delta" id="dl${i}" style="left:200px; top:${y + 64}px">${pct}% less</div>
+    <div class="bar" id="bm${i}" style="left:${BAR_X}px; top:${y}px; background:var(--teal)"></div>
+    <div class="bar" id="bb${i}" style="left:${BAR_X}px; top:${y + 58}px; background:var(--brave)"></div>
+    <div class="val tnum" id="vm${i}" style="top:${y}px; color:var(--ink-display)"></div>
+    <div class="val tnum" id="vb${i}" style="top:${y + 58}px; color:var(--ink-2)"></div>`;
+});
+$('s3rows').innerHTML = rowsHTML;
+
+// ---------- S4 build ----------
+const BLOCKED = [
+  ['ads.example', 'ad', 'Ad'], ['tracker.example', 'tr', 'Tracker'], ['pixel.example', 'tr', 'Tracker'],
+  ['banners.example', 'ad', 'Ad'], ['metrics.example', 'tr', 'Tracker'],
+];
+$('s4list').innerHTML = BLOCKED.map(([d, k, n], i) =>
+  `<div class="brow" id="br${i}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#828A9C" stroke-width="1.8"/><path d="M5.6 18.4L18.4 5.6" stroke="#828A9C" stroke-width="1.8"/></svg><span class="dom">${d}</span><span class="chip ${k}">${n}</span></div>`).join('');
+
+// ---------- S5 build ----------
+const S5_TABS = [
+  { title: 'news.example', fl: 'N', fc: '#34C7B6', active: true },
+  { title: 'Docs', fl: 'D', fc: '#7CB7FF' },
+];
+$('s5wrap').innerHTML =
+  `<div class="win" id="s5win" style="width:920px; height:560px">` + stripHTML(S5_TABS) + toolbarHTML('<span class="host">news.example</span><span class="path">/steppe/winter</span>', 9) +
+  `<div class="content" id="s5content">
+     <div class="site-nav"><b>news.example</b><span>World</span><span>Science</span><span>Nature</span><span>Travel</span></div>
+     <div class="banner" id="s5banner">
+       <svg width="44" height="44" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2.5" stroke="#BDA0FF" stroke-width="1.6"/><path d="M3.5 7l8.5 6 8.5-6" stroke="#BDA0FF" stroke-width="1.6" stroke-linejoin="round"/></svg>
+       <div><div class="bt">Get the weekly digest</div><div class="bs">Sign up for the newsletter. Unsubscribe anytime.</div></div>
+       <span class="bb">Subscribe</span><span class="bx">${I.x}</span>
+     </div>
+     <div class="article" id="s5article">
+       <h3>Winter on the high steppe</h3>
+       <div class="meta">By the Field Desk · 6 min read</div>
+       <div class="line" style="width:96%"></div><div class="line" style="width:92%"></div><div class="line" style="width:98%"></div>
+       <div class="line" style="width:74%"></div><div class="line" style="width:0; height:6px; background:none"></div>
+       <div class="line" style="width:94%"></div><div class="line" style="width:97%"></div><div class="line" style="width:88%"></div>
+       <div class="line" style="width:91%"></div><div class="line" style="width:62%"></div>
+     </div>
+     <div class="zhint" id="s5hint">${I.zap}Click an element to hide it</div>
+   </div></div>`;
+$('s5').insertAdjacentHTML('beforeend', '<div class="zhl" id="s5hl"></div><div class="ztag" id="s5tag">div.newsletter-banner</div>');
+$('s5').appendChild($('cursor'));  // keep the cursor above the highlight
+const S5_SCALE = 1.35;
+
+// ---------- S6 build ----------
+const S6_TABS = [
+  { title: 'Project plan', fl: 'P', fc: '#7CB7FF', ctr: 'work', active: true },
+  { title: 'Issue tracker', fl: 'I', fc: '#7CB7FF', ctr: 'work' },
+  { title: 'Cat beds', fl: 'C', fc: '#BDA0FF', ctr: 'shopping' },
+  { title: 'Checking account', fl: 'B', fc: '#6f9fd0', ctr: 'banking' },
+  { title: 'Wikipedia', fl: 'W', fc: '#d6d6d6' },
+];
+$('s6main').innerHTML = `<div class="win" style="width:1100px; height:42px; border-radius:10px 10px 0 0; border-bottom:none">${stripHTML(S6_TABS)}</div>`;
+$('s6priv').innerHTML = `<div class="win" style="width:560px; height:42px; border-radius:10px 10px 0 0; border-bottom:none">${stripHTML([{ title: 'New private tab', fl: 'M', fc: '#BDA0FF', active: true }], { priv: true })}</div>`;
+const S6 = { tabs: [...$('s6main').querySelectorAll('.tab')], priv: $('s6priv') };
+const S6_SCALE = 1.5, S6_PSCALE = 1.5;
+
+// Zapper banner target in stage coordinates, from the layout constants:
+// wrapper (339,184) scaled 1.35; banner at natural (1+32, 1+42+48+76), 854x112.
+const BAN = { x: 339 + 33 * S5_SCALE, y: 184 + 167 * S5_SCALE, w: 854 * S5_SCALE, h: 112 * S5_SCALE };
+
+// ---------------------------------------------------------------- seek
+function seek(t) {
+  t = Math.max(0, Math.min(DURATION, t));
+
+  // S1 intro 0-4
+  if (scene($('s1'), t, 0, 4.0, { noIn: true })) {
+    rev($('s1mark'), t, 0.15, { d: 1.0, y: 36, blur: 14, s: 0.94 });
+    rev($('s1word'), t, 0.55, { d: 0.9, y: 30, blur: 10 });
+    rev($('s1tag'), t, 1.15, { d: 0.9, y: 20, blur: 6 });
+  }
+
+  // S2 chrome assembles 4-9
+  if (scene($('s2'), t, 4.0, 9.0)) {
+    $('s2wrap').style.transform = `scale(1.35)`;
+    rev(S2.win, t, 4.1, { d: 0.8, y: 40, s: 0.96, blur: 8 });
+    rev(S2.strip, t, 4.35, { d: 0.6, y: -14, blur: 0 });
+    rev(S2.brand, t, 4.45, { d: 0.6, x: -14, y: 0, blur: 0 });
+    S2.tabs.forEach((el, i) => rev(el, t, 4.55 + i * 0.09, { d: 0.6, y: 14, blur: 0 }));
+    rev(S2.toolbar, t, 4.8, { d: 0.6, y: -10, blur: 0 });
+    // address bar draws open from the left
+    const pa = eo(P(t, 4.95, 0.7));
+    S2.addr.style.clipPath = `inset(0 ${((1 - pa) * 100).toFixed(2)}% 0 0 round 8px)`;
+    // URL types in
+    const n = Math.floor(C((t - 5.25) / 0.55) * S2_URL.length);
+    const showCaret = t < 6.4 && t > 5.1 && Math.floor(t * 2.4) % 2 === 0 || (t > 5.25 && t < 5.8);
+    S2.url.innerHTML = S2_URL.slice(0, n) + (showCaret ? '<span class="caret"></span>' : '');
+    rev(S2.ntp, t, 5.45, { d: 0.8, y: 18, blur: 4 });
+    S2.tiles.forEach((el, i) => rev(el, t, 5.6 + i * 0.06, { d: 0.6, y: 12, blur: 0 }));
+    S2.shnum.textContent = t < 6.0 ? '0' : String(Math.min(14, Math.floor((t - 6.0) * 9)));
+    rev(S2.co1, t, 6.05, { d: 0.6, y: 0, s: 1.02, blur: 0 });
+    rev(S2.co2, t, 6.55, { d: 0.6, y: 0, s: 1.02, blur: 0 });
+    rev($('s2cap'), t, 5.0, { d: 0.8, y: 22, blur: 6 });
+  }
+
+  // S3 RAM chart 9-16
+  if (scene($('s3'), t, 9.0, 16.0)) {
+    rev($('s3h'), t, 9.1, { d: 0.8, y: 24 });
+    rev($('s3leg'), t, 9.3, { d: 0.7, y: 14, blur: 0 });
+    rev($('s3foot'), t, 9.5, { d: 0.7, y: 0, blur: 0 });
+    DATA.forEach((d, i) => {
+      const t0 = S3_T0[i];
+      rev($('rl' + i), t, t0 - 0.15, { d: 0.6, x: -16, y: 0, blur: 0 });
+      const pm = eq(P(t, t0, 1.1)), pb = eq(P(t, t0 + 0.14, 1.1));
+      const wm = BAR_MAX * d.m / MAX_MIB * pm, wb = BAR_MAX * d.b / MAX_MIB * pb;
+      $('bm' + i).style.width = wm + 'px'; $('bb' + i).style.width = wb + 'px';
+      const vm = $('vm' + i), vb = $('vb' + i);
+      vm.innerHTML = (d.m * pm).toFixed(1) + '<small>MiB</small>';
+      vb.innerHTML = (d.b * pb).toFixed(1) + '<small>MiB</small>';
+      vm.style.left = (BAR_X + wm + 20) + 'px'; vb.style.left = (BAR_X + wb + 20) + 'px';
+      vm.style.opacity = C(P(t, t0, 0.25)); vb.style.opacity = C(P(t, t0 + 0.14, 0.25));
+      rev($('dl' + i), t, t0 + 1.0, { d: 0.6, y: 10, s: 0.92, blur: 0 });
+    });
+    rev($('s3band'), t, 12.7, { d: 0.9, y: 0, s: 0.985, blur: 0 });
+  }
+
+  // S4 Shields 16-21
+  if (scene($('s4'), t, 16.0, 21.0)) {
+    rev($('s4h'), t, 16.1, { d: 0.8, y: 26 });
+    rev($('s4panel'), t, 16.3, { d: 0.9, y: 40, s: 0.97, blur: 8 });
+    $('cAds').textContent = Math.floor(23 * eq(P(t, 16.9, 2.8)));
+    $('cTr').textContent = Math.floor(14 * eq(P(t, 17.1, 2.8)));
+    BLOCKED.forEach((_, i) => rev($('br' + i), t, 17.2 + i * 0.42, { d: 0.6, x: 34, y: 0, blur: 0 }));
+  }
+
+  // S5 Element Zapper 21-26
+  if (scene($('s5'), t, 21.0, 26.0)) {
+    $('s5wrap').style.transform = `scale(${S5_SCALE})`;
+    rev($('s5h'), t, 21.1, { d: 0.8, y: 22 });
+    rev($('s5wrap'), t, 21.15, { d: 0.8, y: 34, blur: 6, extra: ` scale(${S5_SCALE})` });
+    // keycaps: appear, then press together at 21.85
+    const kp = rev($('s5keys'), t, 21.35, { d: 0.6, y: 16, blur: 0 });
+    const press = C(1 - Math.abs(t - 21.95) / 0.14);
+    ['k1', 'k2', 'k3'].forEach(k => {
+      const el = $(k);
+      el.style.transform = `translateY(${press * 3}px)`;
+      el.style.borderBottomWidth = (4 - press * 3) + 'px';
+      el.style.borderColor = t > 21.85 ? 'rgba(52,199,182,.55)' : '#2d3447';
+      el.style.color = t > 21.85 ? '#bdeee8' : '';
+    });
+    // zapper mode hint
+    const hint = $('s5hint');
+    const ph = eo(P(t, 22.05, 0.5)) * (1 - P(t, 24.3, 0.3));
+    hint.style.opacity = ph; hint.style.transform = `translateX(-50%) translateY(${(1 - ph) * -8}px)`;
+    // cursor path: off-page -> banner centre
+    const cur = $('cursor');
+    const tx = BAN.x + BAN.w * 0.62, ty = BAN.y + BAN.h * 0.55;
+    const pm = eio(P(t, 22.25, 1.05));
+    const sx = 1500, sy = 900;
+    const cx = L(sx, tx, pm) + Math.sin(pm * Math.PI) * -40, cy = L(sy, ty, pm);
+    const click = C(1 - Math.abs(t - 23.5) / 0.09);
+    cur.style.opacity = C(P(t, 22.1, 0.25)) * (1 - P(t, 25.2, 0.4));
+    cur.style.transform = `translate(${cx}px, ${cy}px) scale(${1 - click * 0.14})`;
+    // highlight follows hover (from ~23.05), banner removed on click (23.5)
+    const hover = eo(P(t, 23.0, 0.25));
+    const gone = eq(P(t, 23.55, 0.32));          // fade
+    const collapse = eio(P(t, 23.75, 0.55));     // close the gap
+    const hl = $('s5hl'), tag = $('s5tag'), ban = $('s5banner'), art = $('s5article');
+    const pad = 8;
+    hl.style.left = (BAN.x - pad) + 'px'; hl.style.top = (BAN.y - pad) + 'px';
+    hl.style.width = (BAN.w + pad * 2) + 'px'; hl.style.height = (BAN.h + pad * 2) + 'px';
+    hl.style.opacity = hover * (1 - gone);
+    hl.style.transform = `scale(${L(1.02, 1, hover) * L(1, 0.96, gone)})`;
+    tag.style.left = (BAN.x - pad) + 'px'; tag.style.top = (BAN.y - pad - 16) + 'px';
+    tag.style.opacity = hover * (1 - gone);
+    ban.style.opacity = 1 - gone;
+    ban.style.transform = `scaleY(${L(1, 0.92, gone)})`;
+    ban.style.filter = gone > 0 && gone < 1 ? `blur(${(gone * 4).toFixed(2)}px)` : 'none';
+    art.style.transform = `translateY(${-136 * collapse}px)`;   // banner 112 + gap 24 (natural px)
+    // toast
+    const toast = $('s5toast');
+    const pt = eo(P(t, 24.1, 0.6)) * (1 - ei(P(t, 25.35, 0.3)));
+    toast.style.opacity = pt;
+    toast.style.left = (960 - toast.offsetWidth / 2) + 'px';
+    toast.style.transform = `translateY(${(1 - pt) * 24}px) scale(${L(0.96, 1, pt)})`;
+  }
+
+  // S6 containers + tabs 26-30
+  if (scene($('s6'), t, 26.0, 30.0)) {
+    rev($('s6h'), t, 26.1, { d: 0.8, y: 24 });
+    rev($('s6s'), t, 26.3, { d: 0.8, y: 16 });
+    rev($('s6main'), t, 26.25, { d: 0.8, y: 30, blur: 6, extra: ` scale(${S6_SCALE})` });
+    rev($('s6leg'), t, 26.9, { d: 0.6, y: 10, blur: 0 });
+    // tabs slide in from the left, staggered
+    // then "Wikipedia" (index 4) is dragged left past "Checking account" (index 3)
+    const slot = 173; // tab width 168 + gap 5
+    const drag = eio(P(t, 27.55, 0.75));
+    const lift = Math.sin(C(P(t, 27.45, 0.95)) * Math.PI);
+    S6.tabs.forEach((el, i) => {
+      const p = eo(P(t, 26.4 + i * 0.09, 0.6));
+      let x = (1 - p) * -24, y = 0;
+      if (i === 4) { x += -slot * drag; y = -4 * lift; }
+      if (i === 3) { x += slot * drag; }
+      el.style.opacity = p;
+      el.style.transform = `translate(${x}px, ${y}px)`;
+      el.style.zIndex = i === 4 ? 5 : '';
+      el.style.boxShadow = i === 4 && lift > 0.02 ? `0 ${6 * lift}px ${14 * lift}px rgba(0,0,0,${0.55 * lift})` : 'none';
+      if (i === 4) el.style.background = lift > 0.02 ? '#141217' : '';
+    });
+    rev(S6.priv, t, 28.35, { d: 0.8, y: 28, blur: 6, extra: ` scale(${S6_PSCALE})` });
+  }
+
+  // S7 outro 30-34 (holds clean to the end)
+  if (scene($('s7'), t, 30.0, 34.001, { outD: 0 })) {
+    rev($('s7mark'), t, 30.15, { d: 1.0, y: 30, blur: 10, s: 0.95 });
+    rev($('s7t'), t, 30.4, { d: 0.9, y: 26, blur: 8 });
+    rev($('s7s'), t, 30.8, { d: 0.8, y: 18, blur: 4 });
+    rev($('s7u'), t, 31.1, { d: 0.8, y: 18, blur: 4 });
+  }
+  return t;
+}
+
+window.ready = (async () => {
+  await document.fonts.load('700 100px Inter'); await document.fonts.load('600 100px Inter');
+  await document.fonts.load('500 100px Inter'); await document.fonts.load('400 100px Inter');
+  await document.fonts.ready;
+  await Promise.all([...document.images].map(im => im.complete ? 0 : new Promise(r => { im.onload = im.onerror = r; })));
+  seek(0);
+  return true;
+})();
+window.seek = seek;
+window.PROMO = { FPS, DURATION };
+// Manual preview: scene.html#t=12.5
+if (location.hash.startsWith('#t=')) window.ready.then(() => seek(parseFloat(location.hash.slice(3))));
+</script>
+</body>
+</html>

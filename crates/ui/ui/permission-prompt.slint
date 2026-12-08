@@ -1,0 +1,52 @@
+import { PanelButton } from "shields-panel.slint";
+
+export component PermissionPrompt inherits Window {
+    title: "Manul Site Permission";
+    no-frame: true;
+    width: 348px;
+    height: 135px;
+    background: transparent;
+    default-font-family: "Inter";
+    in property <string> message;
+    callback answer(bool);
+    callback dismiss();
+
+    forward-focus: keys;
+    init => { keys.focus(); }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle {
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #262330;
+            background: @linear-gradient(180deg, #131119, #0f0d15);
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Text {
+                    text: root.message;
+                    color: #f7f7f7;
+                    font-size: 15px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    height: 26px;
+                    Rectangle { horizontal-stretch: 1; }
+                    PanelButton { label: "Block"; clicked => { root.answer(false); } }
+                    PanelButton { label: "Allow"; clicked => { root.answer(true); } }
+                }
+            }
+        }
+    }
+}
