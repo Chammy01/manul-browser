@@ -17,10 +17,10 @@ pub enum Startup {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum SearchEngine {
-    #[default]
     Brave,
     DuckDuckGo,
     Startpage,
+    #[default]
     Google,
     /// A validated `https://` template containing exactly one `{}`.
     Custom(String),
@@ -96,17 +96,21 @@ pub struct Settings {
     pub download_dir: Option<PathBuf>,
     /// Show a save dialog for every download.
     pub ask_download: bool,
+    /// Allow trusted scriptlets from the first-party uBlock Origin lists
+    /// (needed for YouTube ads). Off = strict mode.
+    pub trusted_scriptlets: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             startup: Startup::RestoreSession,
-            search: SearchEngine::Brave,
+            search: SearchEngine::Google,
             suspend_after: Some(Duration::from_secs(5 * 60)),
             discard_after: Some(Duration::from_secs(30 * 60)),
             download_dir: None,
             ask_download: false,
+            trusted_scriptlets: true,
         }
     }
 }
@@ -141,6 +145,7 @@ const KEY_SUSPEND: &str = "settings.suspend_minutes";
 const KEY_DISCARD: &str = "settings.discard_minutes";
 const KEY_DOWNLOAD_DIR: &str = "settings.download_dir";
 const KEY_ASK_DOWNLOAD: &str = "settings.ask_download";
+const KEY_TRUSTED_SCRIPTLETS: &str = "settings.trusted_scriptlets";
 const NEVER: &str = "never";
 
 fn minutes_value(after: Option<Duration>) -> String {
@@ -168,14 +173,15 @@ impl SessionStore {
             settings.startup = Startup::NewTab;
         }
         settings.search = match self.pref(KEY_SEARCH)?.as_deref() {
+            Some("brave") => SearchEngine::Brave,
             Some("duckduckgo") => SearchEngine::DuckDuckGo,
             Some("startpage") => SearchEngine::Startpage,
             Some("google") => SearchEngine::Google,
             Some("custom") => self
                 .pref(KEY_SEARCH_CUSTOM)?
                 .filter(|template| SearchEngine::validate_custom(template).is_ok())
-                .map_or(SearchEngine::Brave, SearchEngine::Custom),
-            _ => SearchEngine::Brave,
+                .map_or_else(SearchEngine::default, SearchEngine::Custom),
+            _ => SearchEngine::default(),
         };
         // A saved threshold counts only if the resulting pair is valid.
         let suspend = parse_minutes(self.pref(KEY_SUSPEND)?);
@@ -194,6 +200,7 @@ impl SessionStore {
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from);
         settings.ask_download = self.pref(KEY_ASK_DOWNLOAD)?.as_deref() == Some("1");
+        settings.trusted_scriptlets = self.pref(KEY_TRUSTED_SCRIPTLETS)?.as_deref() != Some("0");
         Ok(settings)
     }
 
@@ -235,6 +242,14 @@ impl SessionStore {
             KEY_ASK_DOWNLOAD,
             if settings.ask_download { "1" } else { "0" },
         )?;
+        self.set_pref(
+            KEY_TRUSTED_SCRIPTLETS,
+            if settings.trusted_scriptlets {
+                "1"
+            } else {
+                "0"
+            },
+        )?;
         Ok(())
     }
 }
@@ -266,6 +281,7 @@ mod tests {
             discard_after: minutes(120),
             download_dir: Some(PathBuf::from("D:\\Downloads")),
             ask_download: true,
+            trusted_scriptlets: false,
         };
         store.set_settings(&settings).unwrap();
         assert_eq!(store.settings().unwrap(), settings);

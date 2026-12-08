@@ -1307,7 +1307,7 @@ const QUERY_ESCAPE: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~');
 
 /// Default search URL template (Brave Search); `{}` is the encoded query.
-pub const DEFAULT_SEARCH_TEMPLATE: &str = "https://search.brave.com/search?q={}";
+pub const DEFAULT_SEARCH_TEMPLATE: &str = "https://www.google.com/search?q={}";
 
 /// Resolve an address-bar entry to an explicit URL or a search query.
 /// M6: `search_template` is the user's search URL with `{}` for the
@@ -1498,7 +1498,7 @@ mod tests {
         );
         assert_eq!(
             super::resolve_input("rust", "https://no-placeholder.example/"),
-            "https://search.brave.com/search?q=rust"
+            "https://www.google.com/search?q=rust"
         );
     }
 
@@ -1549,7 +1549,7 @@ mod tests {
         ] {
             assert_eq!(
                 resolve_input(input),
-                format!("https://search.brave.com/search?q={encoded}")
+                format!("https://www.google.com/search?q={encoded}")
             );
         }
     }

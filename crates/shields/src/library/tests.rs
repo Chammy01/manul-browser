@@ -264,3 +264,74 @@ fn unrelated_sites_get_no_script() {
         );
     }
 }
+
+const TRUSTED_RULES: &str = "trusted.example##+js(trusted-eval, window.fromTrusted=1)\n";
+const UNTRUSTED_RULES: &str = "\
+untrusted.example##+js(trusted-eval, window.fromUntrusted=1)
+untrusted.example##+js(json-prune, ads)
+";
+
+fn trust_shields(dir: &tempfile::TempDir) -> crate::Shields {
+    let config = config(dir);
+    save(&config, &mini()).unwrap();
+    let mut shields = crate::Shields::new(config.clone());
+    let update = crate::ListUpdate::prepare(
+        &config,
+        &[(TRUSTED_RULES, true), (UNTRUSTED_RULES, false)],
+        Vec::new(),
+        std::time::SystemTime::now(),
+        None,
+    );
+    // Through serialize/deserialize, as a real list update goes.
+    shields.install_update(update).unwrap();
+    shields
+}
+
+fn script(shields: &crate::Shields, url: &str) -> String {
+    shields.page_cosmetics(url).script.unwrap_or_default()
+}
+
+#[test]
+fn trusted_scriptlets_run_only_from_trusted_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let shields = trust_shields(&dir);
+    assert!(shields.trusted_scriptlets(), "on by default");
+    let trusted = script(&shields, "https://trusted.example/");
+    assert!(trusted.contains("window.fromTrusted=1"), "{trusted}");
+    let untrusted = script(&shields, "https://untrusted.example/");
+    assert!(!untrusted.contains("fromUntrusted"), "{untrusted}");
+    // The untrusted list's ordinary scriptlets still run.
+    assert!(untrusted.contains("jsonPrune"), "{untrusted}");
+}
+
+#[test]
+fn strict_mode_withholds_trusted_scriptlets() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shields = trust_shields(&dir);
+    shields.set_trusted_scriptlets(false);
+    assert!(!script(&shields, "https://trusted.example/").contains("fromTrusted"));
+    assert!(script(&shields, "https://untrusted.example/").contains("jsonPrune"));
+    shields.set_trusted_scriptlets(true);
+    assert!(script(&shields, "https://trusted.example/").contains("fromTrusted"));
+}
+
+#[test]
+fn only_first_party_ubo_lists_are_trusted() {
+    let trusted: Vec<&str> = crate::DEFAULT_LISTS
+        .iter()
+        .filter(|list| list.trusted)
+        .map(|list| list.name)
+        .collect();
+    assert_eq!(
+        trusted,
+        ["uBlock Origin filters", "uBlock Origin quick fixes"]
+    );
+    for list in crate::DEFAULT_LISTS.iter().filter(|list| list.trusted) {
+        assert!(
+            list.url
+                .starts_with("https://ublockorigin.github.io/uAssetsCDN/filters/"),
+            "{}",
+            list.url
+        );
+    }
+}

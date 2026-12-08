@@ -81,8 +81,38 @@ scriptlets. Bumping uBO means changing `UBO_VERSION`, `UBO_COMMIT`,
    function and class helpers, aliases and `dependencies`. `world: 'ISOLATED'`
    scriptlets are skipped (they need the extension world). Unknown layouts are an
    error, never a guess.
-5. Trusted scriptlets (`requiresTrust`) keep their permission bit. Filter lists
-   are parsed with no permissions, so they are never injected.
+5. Trusted scriptlets (`requiresTrust`) keep their permission bit. Since v0.1.3
+   only the two first-party uBlock Origin lists, "uBlock filters" and "uBlock
+   filters – Quick fixes" (both from `ublockorigin.github.io/uAssetsCDN`), are
+   parsed with that permission, as uBO itself trusts them. YouTube's current ad
+   defences are trusted scriptlets (for example `trusted-replace-xhr-response`
+   on the `/player` response), so v0.1.2, which trusted no list, could not run
+   them. EasyList, EasyPrivacy, uBO privacy/unbreak and Peter Lowe's list stay
+   untrusted: a trusted rule in them resolves to nothing.
+6. Strict mode: Settings → Filter lists → "Trusted scriptlets from uBlock Origin
+   lists" (on by default). Off withholds the trusted resources from the engine,
+   so trusted rules resolve to nothing and every other scriptlet keeps working.
+   It applies to pages loaded after the change.
+7. Risk accepted with trust on: whoever controls the uBO list hosting could run
+   script in pages through trusted scriptlets. This is the same trust a uBlock
+   Origin user gives those lists.
+
+## Cosmetic CSS and hosts-style lists (v0.1.3)
+
+* Each hiding selector is its own CSS rule. Before, up to 500 shared one rule,
+  and the browser drops a whole rule when one selector is invalid: one uBO
+  procedural selector (`…:has-text(Ad)`) that adblock-rust passes through
+  disabled all of YouTube's feed and sidebar ad hiding. Known procedural
+  operators (`:has-text(`, `:upward(`, `:xpath(`, `:matches-css…`, …) are now
+  skipped; any other invalid selector can only fail its own rule.
+* Peter Lowe's list is served as bare hostnames (`t.co`, `*.t.co`). adblock-rust
+  reads a bare `t.co` as "URL contains t.co", which blocked `yt3.ggpht.com`
+  (YouTube avatars) and `lh3.googleusercontent.com` (Google profile photos).
+  Lines of that list that are plain hostnames are rewritten to `||host^`, the
+  way uBO reads them. Other lists are not rewritten (EasyPrivacy has substring
+  filters such as `-didomi.js` that must stay as they are).
+* A cache from an older build (no Quick fixes, no trust) is refreshed on the
+  next start (`lists.id`).
 
 ## Document-start injection
 
@@ -110,9 +140,15 @@ the network, the first load falls back to the late injection.
 * `cargo test -p manul-shields`: converter (both registration styles, class
   helpers, trust bit, ISOLATED skip, dependency mapping, loud failures), hash
   mismatch, cache round trip and retry throttle, YouTube rules give a script only
-  with the library, trusted scriptlets never injected, unrelated hosts unaffected.
+  with the library, trusted scriptlets never injected from untrusted lists,
+  injected from trusted ones (also after serialize/deserialize), withheld in
+  strict mode, unrelated hosts unaffected; per-selector CSS with procedural
+  selectors mixed in; hostname normalization (`t.co` vs `ggpht.com`,
+  `googleusercontent.com`, `microsoft.com`).
 * `cargo test -p manul-shields downloads_real_lists -- --ignored` (network):
-  real lists plus the real pinned library; asserts a non-empty YouTube script.
+  real lists plus the real pinned library; asserts a YouTube script with the
+  trusted rules (and without them in strict mode), avatars and profile photos
+  allowed, no procedural selector in YouTube's CSS.
 * `cargo run -p manul-shields --example youtube_script -- <dir> > yt.js` then
   `python -I tools/check-scriptlets.py yt.js`: runs the real generated script in
   headless Chrome before a page that assigns `ytInitialPlayerResponse`; ad data

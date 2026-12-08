@@ -8,6 +8,7 @@ const customMsg = byId('customMsg');
 const sleepAfter = byId('sleepAfter');
 const discardAfter = byId('discardAfter');
 const askDownload = byId('askDownload');
+const trustedScriptlets = byId('trustedScriptlets');
 const updateButton = byId('updateLists');
 const hosts = {
   brave: 'search.brave.com',
@@ -127,6 +128,7 @@ function render(next) {
   byId('downloadPath').title = byId('downloadPath').textContent;
   byId('resetFolder').hidden = !state.downloadDir;
   askDownload.checked = state.askDownload;
+  trustedScriptlets.checked = state.trustedScriptlets;
   byId('aboutVersion').textContent = 'Manul ' + state.about.version;
   byId('aboutRuntime').textContent = state.about.runtime || 'Not found';
   byId('aboutProfile').textContent = state.about.profile;
@@ -150,6 +152,7 @@ function form(overrides = {}) {
     discard: Number(discardAfter.value),
     downloadDir: state.downloadDir,
     askDownload: askDownload.checked,
+    trustedScriptlets: trustedScriptlets.checked,
     ...overrides,
   };
 }
@@ -219,6 +222,7 @@ sleepAfter.addEventListener('change', () => {
 });
 discardAfter.addEventListener('change', () => save());
 askDownload.addEventListener('change', () => save());
+trustedScriptlets.addEventListener('change', () => save());
 
 byId('pickFolder').addEventListener('click', () => run(async () => {
   const { path } = await request('settings.pickFolder');

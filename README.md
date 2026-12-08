@@ -2,7 +2,7 @@
 
 https://github.com/user-attachments/assets/be842971-6df7-46ef-b1d7-7263b16775af
 
-**[Download v0.1.2](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.2)** · Video not playing? [Open the MP4](https://github.com/Chammy01/manul-browser/releases/download/v0.1.2/manul-demo.mp4)
+**[Download v0.1.3](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.3)** · Video not playing? [Open the MP4](https://github.com/Chammy01/manul-browser/releases/download/v0.1.2/manul-demo.mp4)
 
 A Windows 11 browser built to stay light: a native [Slint](https://slint.dev) interface written in
 Rust over the Chromium-based Microsoft Edge WebView2 engine. Low memory use is the primary goal.
@@ -29,30 +29,31 @@ Element Zapper (`Alt+Shift+Z`), per-tab memory view, crash and hang recovery wit
 
 ## Install
 
-Pick one of two downloads from the [v0.1.2 release](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.2):
+Pick one of two downloads from the [v0.1.3 release](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.3):
 
-- **Installer:** `ManulSetup-0.1.2.exe`. Installs for your user without admin rights, adds a Start
+- **Installer:** `ManulSetup-0.1.3.exe`. Installs for your user without admin rights, adds a Start
   Menu shortcut (and an optional desktop shortcut) and an uninstall entry in Settings -> Apps.
   Uninstalling asks whether to also delete your profile.
-- **Portable zip:** `manul-v0.1.2-win-x64.zip`. Extract it anywhere and run `manul.exe`.
+- **Portable zip:** `manul-v0.1.3-win-x64.zip`. Extract it anywhere and run `manul.exe`.
 
 Check either file against `SHA256SUMS.txt`, for example
-`certutil -hashfile ManulSetup-0.1.2.exe SHA256`.
+`certutil -hashfile ManulSetup-0.1.3.exe SHA256`.
 
 You need the Microsoft Edge WebView2 Runtime, which comes preinstalled on Windows 11. **The
 installer and the exe are not code-signed**, so Windows SmartScreen will warn on first run: click
 **More info -> Run anyway**. There is no auto-updater (run the new installer, or replace the exe).
 The installer registers Manul in Windows Settings -> Default apps (you still pick it there; see
 [`docs/default-browser-spec.md`](docs/default-browser-spec.md)). The portable zip does not
-register anything. Release notes: [`docs/release-notes-v0.1.2.md`](docs/release-notes-v0.1.2.md).
+register anything. Release notes: [`docs/release-notes-v0.1.3.md`](docs/release-notes-v0.1.3.md).
 
 ## Known limitations
 
 Shields runs uBlock Origin scriptlets (pinned to uBO 1.77.4, see
-[`docs/shields-scriptlets.md`](docs/shields-scriptlets.md)) so YouTube's player ad data is removed
-on youtube.com pages. Embeds on `youtube-nocookie.com` and other sites' pages are not covered, the
-scriptlet library is not refreshed automatically, and YouTube can change how it serves ads at any
-time.
+[`docs/shields-scriptlets.md`](docs/shields-scriptlets.md)) to remove YouTube's ad data on
+youtube.com pages. This relies on trusted scriptlets from the official uBlock Origin lists, which
+you can turn off in Settings -> Filter lists (strict mode; YouTube video ads then come back).
+Embeds on `youtube-nocookie.com` and other sites' pages are not covered, the scriptlet library is
+not refreshed automatically, and YouTube can change how it serves ads at any time.
 
 ## Build from source
 

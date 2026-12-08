@@ -121,6 +121,10 @@ impl Shared {
         let privacy = privacy::PrivacyState::new(&store)?;
         let scripts = userscripts::ScriptsShared::new(&store)?;
         let settings = Rc::new(RefCell::new(store.settings()?));
+        shields
+            .borrow_mut()
+            .engine
+            .set_trusted_scriptlets(settings.borrow().trusted_scriptlets);
         Ok(Rc::new(Self {
             engine: Rc::new(engine),
             store: Rc::new(store),

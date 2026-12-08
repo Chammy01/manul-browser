@@ -260,6 +260,13 @@ struct SetRequest {
     discard: u64,
     download_dir: Option<String>,
     ask_download: bool,
+    /// Older pages do not send it; keep the safe default (on, as before).
+    #[serde(default = "enabled")]
+    trusted_scriptlets: bool,
+}
+
+fn enabled() -> bool {
+    true
 }
 
 fn minutes(value: u64) -> Option<Duration> {
@@ -305,6 +312,7 @@ impl SetRequest {
             discard_after: minutes(self.discard),
             download_dir,
             ask_download: self.ask_download,
+            trusted_scriptlets: self.trusted_scriptlets,
         };
         settings.validate()?;
         Ok(settings)
@@ -337,6 +345,7 @@ fn settings_json(settings: &Settings) -> Value {
         "downloadDir": settings.download_dir.as_ref().map(|dir| dir.to_string_lossy()),
         "defaultDownloadDir": default_download_dir().map(|dir| dir.to_string_lossy().into_owned()),
         "askDownload": settings.ask_download,
+        "trustedScriptlets": settings.trusted_scriptlets,
     })
 }
 
@@ -360,6 +369,11 @@ impl Browser {
             SettingsRequest::Set(request) => {
                 let settings = request.into_settings()?;
                 self.store.set_settings(&settings)?;
+                // New pages use it at once; open pages keep what they already run.
+                self.shields
+                    .borrow_mut()
+                    .engine
+                    .set_trusted_scriptlets(settings.trusted_scriptlets);
                 *self.settings.borrow_mut() = settings;
                 self.broadcast_pages(super::pages::PageData::Settings);
                 self.settings_view()
@@ -460,6 +474,7 @@ mod tests {
             discard,
             download_dir: None,
             ask_download: false,
+            trusted_scriptlets: true,
         }
     }
 
@@ -507,6 +522,26 @@ mod tests {
         let second = target_in_dir(dir.path(), suggested).unwrap();
         assert_eq!(second, dir.path().join("report (1).pdf"));
         assert!(target_in_dir(dir.path(), Path::new("")).is_none());
+    }
+
+    #[test]
+    fn trusted_scriptlets_toggle_maps() {
+        let mut strict = request("google", "", 5, 30);
+        strict.trusted_scriptlets = false;
+        assert!(!strict.into_settings().unwrap().trusted_scriptlets);
+        assert!(
+            request("google", "", 5, 30)
+                .into_settings()
+                .unwrap()
+                .trusted_scriptlets
+        );
+        // A payload without the field (an older page) keeps them on.
+        let set: SetRequest = serde_json::from_value(json!({
+            "startup": "restore", "search": "google", "custom": "", "sleep": 5,
+            "discard": 30, "downloadDir": null, "askDownload": false
+        }))
+        .unwrap();
+        assert!(set.trusted_scriptlets);
     }
 
     #[test]

@@ -76,8 +76,117 @@ fn cosmetic_selectors_respect_page_exceptions() {
         hide_css((0..501).map(|i| format!(".ad-{i}")))
             .lines()
             .count(),
-        2
+        501
     );
+}
+
+#[test]
+fn procedural_selector_cannot_disable_valid_ones() {
+    // Before v0.1.3 these shared one rule, and the browser dropped all of them
+    // because `:has-text(...)` is not CSS (YouTube's feed ad hiding broke so).
+    let css = hide_css(
+        [
+            "ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer)",
+            ".yt-virtual-list__item:has-text(Ad)",
+            "#masthead-ad",
+            "div:upward(2)",
+            ".x:xpath(..)",
+            "  ",
+        ]
+        .map(String::from),
+    );
+    assert_eq!(
+        css,
+        "ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer){display:none!important}\n\
+         #masthead-ad{display:none!important}\n"
+    );
+    // Every rule stands alone.
+    assert!(
+        css.lines()
+            .all(|line| line.ends_with("{display:none!important}"))
+    );
+}
+
+#[test]
+fn bare_hostnames_become_hostname_rules() {
+    // Peter Lowe's list as served now: bare hostnames, some with `*.`.
+    let pgl = "[Adblock]\n! comment\n*.t.co\nt.co\n*.207.net\n1.2.3.4\n||already.example^\n";
+    let normalized = normalize_hostnames(pgl);
+    assert_eq!(
+        normalized,
+        "[Adblock]\n! comment\n||t.co^\n||t.co^\n||207.net^\n1.2.3.4\n||already.example^\n"
+    );
+    let shields = Shields {
+        engine: build_engine(&normalized),
+        ..fixture()
+    };
+    let check = |url: &str| shields.check_request(url, "https://www.youtube.com/", "image");
+    // Hosts containing "t.co" as a substring stay reachable.
+    for url in [
+        "https://yt3.ggpht.com/ytc/abc=s88-c-k-c0x00ffffff-no-rj",
+        "https://lh3.googleusercontent.com/a/ACg8oc=s96-c",
+        "https://www.microsoft.com/favicon.ico",
+        "https://example.com/t.co/x.png",
+    ] {
+        assert_eq!(check(url), BlockDecision::Allow, "{url}");
+    }
+    for url in [
+        "https://t.co/abc",
+        "https://x.t.co/abc",
+        "https://ads.207.net/a.gif",
+    ] {
+        assert_eq!(check(url), BlockDecision::Block, "{url}");
+    }
+    // The old reading blocked them: proof the test exercises the bug.
+    let raw = Shields {
+        engine: build_engine(pgl),
+        ..fixture()
+    };
+    assert_eq!(
+        raw.check_request(
+            "https://yt3.ggpht.com/ytc/abc=s88",
+            "https://www.youtube.com/",
+            "image"
+        ),
+        BlockDecision::Block
+    );
+}
+
+#[test]
+fn hostname_normalization_leaves_filters_alone() {
+    // EasyPrivacy-style substring filters and other syntax are not hostnames.
+    for line in [
+        "-didomi.js",
+        "_chartbeat.js",
+        "/ads/banner.",
+        "example.com##.ad",
+        "||a.example^$third-party",
+        "@@||b.example^",
+        "ads.js",
+        "x.1",
+    ] {
+        let expected = if line == "ads.js" { "||ads.js^\n" } else { "" };
+        let normalized = normalize_hostnames(line);
+        if expected.is_empty() {
+            assert_eq!(normalized, format!("{line}\n"), "{line}");
+        } else {
+            // A two-letter alphabetic last label is a valid hostname shape;
+            // only hosts-style lists are normalized, so this never reaches
+            // EasyList-style lists.
+            assert_eq!(normalized, expected);
+        }
+    }
+    assert!(
+        !DEFAULT_LISTS
+            .iter()
+            .any(|list| list.hostnames && list.trusted)
+    );
+    let hostname_lists: Vec<&str> = DEFAULT_LISTS
+        .iter()
+        .filter(|list| list.hostnames)
+        .map(|list| list.name)
+        .collect();
+    assert_eq!(hostname_lists, ["Peter Lowe's ad and tracking server list"]);
 }
 
 #[test]
@@ -96,7 +205,7 @@ fn cache_round_trip_and_corruption() {
     shields
         .install_update(ListUpdate::prepare(
             &config,
-            RULES,
+            &[(RULES, false)],
             counts(),
             downloaded_at,
             None,
@@ -109,7 +218,7 @@ fn cache_round_trip_and_corruption() {
     shields
         .install_update(ListUpdate::prepare(
             &config,
-            RULES,
+            &[(RULES, false)],
             counts(),
             SystemTime::now(),
             None,
@@ -200,10 +309,58 @@ fn downloads_real_lists() {
         .expect("YouTube scriptlets");
     println!("YouTube script: {} bytes", youtube.len());
     assert!(youtube.contains("adPlacements") || youtube.contains("playerResponse"));
+    // v0.1.3: uBO's trusted YouTube rules (filters + Quick fixes) are included...
+    assert!(
+        shields
+            .status()
+            .per_list
+            .iter()
+            .any(|list| list.name == "uBlock Origin quick fixes")
+    );
+    assert!(
+        youtube.contains("trustedReplaceXhrResponse"),
+        "trusted rules missing"
+    );
+    // ...and withheld in strict mode.
+    shields.set_trusted_scriptlets(false);
+    let strict = shields
+        .page_cosmetics("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        .script
+        .unwrap_or_default();
+    println!(
+        "YouTube script: {} bytes, strict mode {} bytes",
+        youtube.len(),
+        strict.len()
+    );
+    assert!(!strict.contains("trustedReplaceXhrResponse"));
+    shields.set_trusted_scriptlets(true);
     assert!(
         shields
             .page_cosmetics("https://example.com/")
             .script
             .is_none()
     );
+    // Peter Lowe's bare hostnames no longer block avatars and profile photos.
+    for url in [
+        "https://yt3.ggpht.com/ytc/AIdro_kX4Yz=s88-c-k-c0x00ffffff-no-rj",
+        "https://lh3.googleusercontent.com/a/ACg8ocKabc=s96-c",
+    ] {
+        assert_eq!(
+            shields.check_request(url, "https://www.youtube.com/", "image"),
+            BlockDecision::Allow,
+            "{url}"
+        );
+    }
+    assert_eq!(
+        // A Peter Lowe host still blocks (t.co itself is lifted by uBO unbreak's `||t.co^$badfilter`).
+        shields.check_request(
+            "https://ads.1-1ads.com/x.js",
+            "https://example.com/",
+            "script"
+        ),
+        BlockDecision::Block
+    );
+    // No procedural selector reaches the page CSS.
+    let css = shields.page_cosmetics("https://www.youtube.com/").css;
+    assert!(!css.contains(":has-text("), "{css}");
 }

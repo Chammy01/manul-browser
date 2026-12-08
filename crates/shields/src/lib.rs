@@ -16,7 +16,7 @@ use adblock::{
     Engine,
     lists::{FilterSet, ParseOptions, parse_filter},
     request::Request,
-    resources::Resource,
+    resources::{PermissionMask, Resource},
 };
 use url::{Host, Url};
 
@@ -95,22 +95,29 @@ pub struct ListUpdate {
 impl ListUpdate {
     /// Build + serialize the engine and persist the cache. Expensive (seconds
     /// for the full lists) — runs on the download thread, never the UI thread.
+    /// `lists` are (text, trusted) pairs; see [`TRUSTED`].
     fn prepare(
         config: &ShieldsConfig,
-        text: &str,
+        lists: &[(&str, bool)],
         per_list: Vec<ListRuleCount>,
         downloaded_at: SystemTime,
         resources: Option<Vec<Resource>>,
     ) -> Self {
         let rule_count = per_list.iter().map(|list| list.rules).sum();
-        let serialized = build_engine(text).serialize();
+        let serialized = build_engine_lists(lists).serialize();
         let status = ListStatus {
             rule_count,
             per_list,
             last_updated: Some(downloaded_at),
         };
-        if let Err(error) = cache::save(config, &serialized, &status, downloaded_at, text) {
-            eprintln!("Manul Shields cache: {error}");
+        // The raw fallback (used only if the serialized engine cannot be read)
+        // is parsed without trust, so it can never enable trusted scriptlets.
+        let raw: String = lists.iter().map(|(text, _)| format!("{text}\n")).collect();
+        match cache::save(config, &serialized, &status, downloaded_at, &raw) {
+            Ok(()) => {
+                let _ = std::fs::write(config.data_dir.join(LIST_SET_FILE), LIST_SET_ID);
+            }
+            Err(error) => eprintln!("Manul Shields cache: {error}"),
         }
         Self {
             serialized,
@@ -128,6 +135,8 @@ pub struct Shields {
     status: ListStatus,
     /// Scriptlet library given to `engine`; re-applied when the engine is replaced.
     resources: Vec<Resource>,
+    /// Trusted scriptlets (used only by first-party uBO lists) are available.
+    trusted_scriptlets: bool,
     /// Cosmetic exceptions of the last page asked about by `generic_hide_css`
     /// (it runs on every DOM-mutation batch, so don't recompute per call).
     exceptions: RefCell<Option<(String, GenericExceptions)>>,
@@ -160,15 +169,43 @@ impl Shields {
         });
         // Scriptlet library: without it `+js(...)` rules resolve to no script.
         let resources = library::load(&config).unwrap_or_default();
-        if !resources.is_empty() {
-            engine.use_resources(resources.clone());
-        }
-        Self {
-            engine,
+        let mut shields = Self {
+            engine: Engine::default(),
             status,
             resources,
+            trusted_scriptlets: true,
             exceptions: RefCell::new(None),
+        };
+        shields.apply_resources(&mut engine);
+        shields.engine = engine;
+        shields
+    }
+
+    /// Allow or withhold trusted scriptlets. Off = strict mode: their resources
+    /// are not given to the engine, so rules naming them resolve to nothing
+    /// (other scriptlets of the same page are unaffected).
+    pub fn set_trusted_scriptlets(&mut self, enabled: bool) {
+        if self.trusted_scriptlets == enabled {
+            return;
         }
+        self.trusted_scriptlets = enabled;
+        let mut engine = std::mem::take(&mut self.engine);
+        self.apply_resources(&mut engine);
+        self.engine = engine;
+    }
+
+    pub fn trusted_scriptlets(&self) -> bool {
+        self.trusted_scriptlets
+    }
+
+    fn apply_resources(&self, engine: &mut Engine) {
+        let resources: Vec<Resource> = self
+            .resources
+            .iter()
+            .filter(|resource| self.trusted_scriptlets || resource.permission.to_bits() == 0)
+            .cloned()
+            .collect();
+        engine.use_resources(resources);
     }
 
     pub fn status(&self) -> ListStatus {
@@ -242,9 +279,7 @@ impl Shields {
         if let Some(resources) = update.resources {
             self.resources = resources;
         }
-        if !self.resources.is_empty() {
-            engine.use_resources(self.resources.clone());
-        }
+        self.apply_resources(&mut engine);
         self.engine = engine;
         self.status = ListStatus {
             rule_count: update.rule_count,
@@ -265,31 +300,104 @@ fn count_rules(text: &str) -> usize {
 }
 
 fn build_engine(text: &str) -> Engine {
+    build_engine_lists(&[(text, false)])
+}
+
+/// Permission bit uBO's `requiresTrust` scriptlets need (see `library::convert`).
+const TRUSTED: PermissionMask = PermissionMask::from_bits(1);
+
+fn build_engine_lists(lists: &[(&str, bool)]) -> Engine {
     let mut filters = FilterSet::new(false);
-    filters.add_filter_list(text.to_owned(), ParseOptions::default());
+    for (text, trusted) in lists {
+        let options = ParseOptions {
+            permissions: if *trusted {
+                TRUSTED
+            } else {
+                PermissionMask::default()
+            },
+            ..ParseOptions::default()
+        };
+        filters.add_filter_list((*text).to_owned(), options);
+    }
     Engine::new_with_filter_set(filters)
 }
 
+/// uBO procedural operators adblock-rust passes through as selectors. They are
+/// not CSS; the browser would reject them.
+const PROCEDURAL: &[&str] = &[
+    ":has-text(",
+    ":-abp-",
+    ":matches-attr(",
+    ":matches-css",
+    ":matches-media(",
+    ":matches-path(",
+    ":matches-prop(",
+    ":min-text-length(",
+    ":others(",
+    ":remove(",
+    ":remove-attr(",
+    ":remove-class(",
+    ":shadow(",
+    ":style(",
+    ":upward(",
+    ":watch-attr(",
+    ":xpath(",
+];
+
+/// One rule per selector: a browser drops a whole rule when any selector in
+/// its list is invalid, so batching lets one bad selector disable every other
+/// selector in the batch. Known procedural selectors are skipped outright.
 fn hide_css(selectors: impl IntoIterator<Item = String>) -> String {
-    const MAX_SELECTORS: usize = 500;
     const HIDE: &str = "{display:none!important}\n";
     let mut css = String::new();
-    let mut in_rule = 0;
     for selector in selectors {
-        if in_rule != 0 {
-            css.push(',');
+        let selector = selector.trim();
+        if selector.is_empty() || PROCEDURAL.iter().any(|op| selector.contains(op)) {
+            continue;
         }
-        css.push_str(&selector);
-        in_rule += 1;
-        if in_rule == MAX_SELECTORS {
-            css.push_str(HIDE);
-            in_rule = 0;
-        }
-    }
-    if in_rule != 0 {
+        css.push_str(selector);
         css.push_str(HIDE);
     }
     css
+}
+
+/// Hosts-style lists (Peter Lowe's) list bare hostnames, optionally with a
+/// `*.` prefix. adblock-rust reads a bare `t.co` as "URL contains t.co", which
+/// blocks `ggpht.com` and `googleusercontent.com`; uBO reads it as `||t.co^`.
+fn normalize_hostnames(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.len() / 4);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let host = trimmed.strip_prefix("*.").unwrap_or(trimmed);
+        if is_hostname(host) {
+            out.push_str("||");
+            out.push_str(&host.to_ascii_lowercase());
+            out.push('^');
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// A DNS name with at least two labels and an alphabetic last label.
+fn is_hostname(text: &str) -> bool {
+    let labels: Vec<&str> = text.split('.').collect();
+    labels.len() >= 2
+        && text.len() <= 253
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
+        && labels
+            .last()
+            .is_some_and(|tld| tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic()))
 }
 
 /// True when the cached lists are missing or older than `LIST_MAX_AGE`.
@@ -300,30 +408,70 @@ pub fn update_due(config: &ShieldsConfig) -> bool {
         // An install upgraded from a build without the scriptlet library
         // fetches it on the next refresh rather than waiting a day.
         || library::fetch_due(config)
+        // Lists downloaded by an older build lack Quick fixes and trust.
+        || std::fs::read_to_string(config.data_dir.join(LIST_SET_FILE)).ok().as_deref()
+            != Some(LIST_SET_ID)
 }
 
-const DEFAULT_LISTS: &[(&str, &str)] = &[
-    ("EasyList", "https://easylist.to/easylist/easylist.txt"),
-    (
+/// Identifies the default list set and how it is parsed; a cache built for
+/// another set is refreshed on the next start.
+const LIST_SET_ID: &str = "manul-lists-2";
+const LIST_SET_FILE: &str = "lists.id";
+
+/// A default filter list.
+struct ListSource {
+    name: &'static str,
+    url: &'static str,
+    /// First-party uBlock Origin list: may use trusted scriptlets (as in uBO).
+    trusted: bool,
+    /// Hosts-style list of bare hostnames, normalized to `||host^` rules.
+    hostnames: bool,
+}
+
+const fn list(name: &'static str, url: &'static str) -> ListSource {
+    ListSource {
+        name,
+        url,
+        trusted: false,
+        hostnames: false,
+    }
+}
+
+const DEFAULT_LISTS: &[ListSource] = &[
+    list("EasyList", "https://easylist.to/easylist/easylist.txt"),
+    list(
         "EasyPrivacy",
         "https://easylist.to/easylist/easyprivacy.txt",
     ),
-    (
-        "uBlock Origin filters",
-        "https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt",
-    ),
-    (
+    ListSource {
+        trusted: true,
+        ..list(
+            "uBlock Origin filters",
+            "https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt",
+        )
+    },
+    ListSource {
+        trusted: true,
+        ..list(
+            "uBlock Origin quick fixes",
+            "https://ublockorigin.github.io/uAssetsCDN/filters/quick-fixes.min.txt",
+        )
+    },
+    list(
         "uBlock Origin privacy",
         "https://ublockorigin.github.io/uAssetsCDN/filters/privacy.min.txt",
     ),
-    (
+    list(
         "uBlock Origin unbreak",
         "https://ublockorigin.github.io/uAssetsCDN/filters/unbreak.min.txt",
     ),
-    (
-        "Peter Lowe's ad and tracking server list",
-        "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblock&showintro=1&mimetype=plaintext",
-    ),
+    ListSource {
+        hostnames: true,
+        ..list(
+            "Peter Lowe's ad and tracking server list",
+            "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblock&showintro=1&mimetype=plaintext",
+        )
+    },
 ];
 
 /// Download all default filter lists (blocking network I/O). Run on a
@@ -335,27 +483,32 @@ pub fn download_lists(config: &ShieldsConfig) -> Result<ListUpdate> {
         .timeout_global(Some(Duration::from_secs(30)))
         .build()
         .into();
-    let mut text = String::new();
+    let mut lists: Vec<(String, bool)> = Vec::new();
     let mut per_list = Vec::new();
-    for (name, url) in DEFAULT_LISTS {
+    for source in DEFAULT_LISTS {
+        let name = source.name;
         match agent
-            .get(*url)
+            .get(source.url)
             .call()
             .and_then(|mut response| response.body_mut().read_to_string())
         {
             Ok(list) if !list.trim().is_empty() => {
+                let list = if source.hostnames {
+                    normalize_hostnames(&list)
+                } else {
+                    list
+                };
                 per_list.push(ListRuleCount {
-                    name: (*name).to_owned(),
+                    name: name.to_owned(),
                     rules: count_rules(&list),
                 });
-                text.push_str(&list);
-                text.push('\n');
+                lists.push((list, source.trusted));
             }
             Ok(_) => eprintln!("Manul Shields skipped {name}: empty list"),
             Err(error) => eprintln!("Manul Shields skipped {name}: {error}"),
         }
     }
-    if text.is_empty() {
+    if lists.is_empty() {
         return Err(ShieldsError(
             "all Shields filter list downloads failed".into(),
         ));
@@ -375,9 +528,13 @@ pub fn download_lists(config: &ShieldsConfig) -> Result<ListUpdate> {
             None
         }
     });
+    let lists: Vec<(&str, bool)> = lists
+        .iter()
+        .map(|(text, trusted)| (text.as_str(), *trusted))
+        .collect();
     Ok(ListUpdate::prepare(
         config,
-        &text,
+        &lists,
         per_list,
         SystemTime::now(),
         resources,

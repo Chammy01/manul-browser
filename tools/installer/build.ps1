@@ -3,7 +3,7 @@
 param(
   [string]$Exe = 'E:\cargo-target\release\manul.exe',
   [string]$OutDir = 'E:\cargo-target\dist\installer',
-  [string]$Version = '0.1.2'
+  [string]$Version = '0.1.3'
 )
 $ErrorActionPreference = 'Stop'
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
