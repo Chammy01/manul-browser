@@ -84,6 +84,7 @@
           </div>
           <div class="row"><div class="row-text"><span class="row-label">Rules loaded</span><span class="row-desc">Ads, trackers and annoyances combined</span></div><span class="row-desc num" id="ruleCount">0</span></div>
           <dl class="list-rules row-desc" id="perListRules" aria-label="Rules per filter list" hidden></dl>
+          <div class="row"><div class="row-text"><span class="row-label">Scriptlet library</span><span class="row-desc" id="scriptletStatus">Checking…</span></div></div>
           <div class="row"><div class="row-text"><span class="row-label">Update status</span><span class="row-desc" id="updateStatus" role="status">Lists refresh on their own once a day.</span></div><span class="spin" id="updateSpin" hidden></span></div>
           <div class="row">
             <div class="row-text"><label class="row-label" for="trustedScriptlets">Trusted scriptlets from uBlock Origin lists</label><span class="row-desc">Lets the official uBlock Origin lists rewrite page data, which blocks YouTube video ads. Turn off for strict mode.</span></div>
@@ -107,11 +108,19 @@
         </section>
 
         <section class="card" id="s-about" aria-labelledby="h-about">
-          <div class="card-header"><div><h2 class="card-title" id="h-about">About Manul</h2><div class="card-subtitle">Personal build · no updater, no telemetry</div></div></div>
+          <div class="card-header"><div><h2 class="card-title" id="h-about">About Manul</h2><div class="card-subtitle">Personal build · no auto-updater, no telemetry</div></div></div>
           <div class="about-grid num">
             <span class="k">Version</span><span class="v" id="aboutVersion"></span><span></span>
             <span class="k">WebView2 Runtime</span><span class="v" id="aboutRuntime"></span><span></span>
             <span class="k">Profile folder</span><span class="v path" id="aboutProfile"></span><span><button class="btn-ghost" type="button" id="openProfile"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Open folder</button></span>
+          </div>
+          <div class="row">
+            <div class="row-text"><label class="row-label" for="updateCheck">Check for new versions</label><span class="row-desc">Asks GitHub once a day if a newer release exists. Nothing is downloaded or installed. Turn off to make no request.</span></div>
+            <label class="toggle"><input type="checkbox" id="updateCheck"><span class="t"></span></label>
+          </div>
+          <div class="row" id="updateRow" hidden>
+            <div class="row-text"><span class="row-label" id="updateAvail"></span><span class="row-desc">Opens the release page in a new tab.</span></div>
+            <button class="btn-accent" type="button" id="openRelease">View release</button>
           </div>
         </section>
       </div>

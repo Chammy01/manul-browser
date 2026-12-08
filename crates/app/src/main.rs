@@ -9,6 +9,7 @@ mod persist;
 mod profile;
 mod shields;
 mod tabs;
+mod update;
 mod vault;
 mod window_frame;
 

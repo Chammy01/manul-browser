@@ -137,6 +137,10 @@ impl Browser {
                     "zapper" => self.zapper_action(window, super::zapper::ZapperAction::Toggle),
                     "new-tab" => self.handle(Action::NewTab),
                     "new-private-window" => self.handle(Action::NewPrivateWindow),
+                    "update" => {
+                        self.open_release_page();
+                        Ok(())
+                    }
                     other => match internal_page(other) {
                         Some(page) => self.handle(Action::OpenInternal(page)),
                         None => Ok(()),
@@ -198,6 +202,12 @@ impl Browser {
         self.menu.open = true;
         let popup = self.menu.popup.as_ref().expect("menu popup created");
         popup.set_private_window(self.kind.is_private());
+        popup.set_update_label(
+            self.update_available()
+                .map(|tag| format!("{tag} available"))
+                .unwrap_or_default()
+                .into(),
+        );
         self.publish_menu_zoom();
         // Right-aligned to the Menu button, under the toolbar.
         let width = (f64::from(popup.get_menu_width()) * scale).round() as i32;

@@ -189,6 +189,70 @@ fn hostname_normalization_leaves_filters_alone() {
     assert_eq!(hostname_lists, ["Peter Lowe's ad and tracking server list"]);
 }
 
+fn sources() -> Vec<ListSource> {
+    ["A", "B", "C"]
+        .into_iter()
+        .map(|name| ListSource {
+            trusted: name == "B",
+            ..list(name, name)
+        })
+        .collect()
+}
+
+fn names(items: &[&str]) -> Vec<String> {
+    items.iter().map(|name| (*name).to_owned()).collect()
+}
+
+#[test]
+fn refresh_keeps_the_old_engine_when_a_cached_list_fails() {
+    let fetch = |url: &str| match url {
+        "B" => Err("timed out".to_owned()),
+        _ => Ok(format!(
+            "||{url}.example^
+"
+        )),
+    };
+    let error = collect_lists(&sources(), &names(&["A", "B"]), fetch).unwrap_err();
+    assert!(error.0.contains('B'), "{error}");
+    assert!(!error.0.contains('A'), "{error}");
+    // An empty body counts as a failure too.
+    let empty = |url: &str| {
+        Ok(if url == "A" {
+            String::new()
+        } else {
+            "||x.example^
+"
+            .into()
+        })
+    };
+    assert!(collect_lists(&sources(), &names(&["A"]), empty).is_err());
+}
+
+#[test]
+fn refresh_skips_a_new_list_that_fails() {
+    let fetch = |url: &str| match url {
+        "C" => Err("404".to_owned()),
+        _ => Ok(format!(
+            "||{url}.example^
+"
+        )),
+    };
+    let (lists, per_list) = collect_lists(&sources(), &names(&["A", "B"]), fetch).unwrap();
+    assert_eq!(per_list.len(), 2);
+    assert_eq!(lists.len(), 2);
+    // Trust follows the source, not the position.
+    assert_eq!(
+        lists
+            .iter()
+            .map(|(_, trusted)| *trusted)
+            .collect::<Vec<_>>(),
+        [false, true]
+    );
+    // With no engine yet, anything that downloads is installed; all failing is an error.
+    assert!(collect_lists(&sources(), &[], fetch).is_ok());
+    assert!(collect_lists(&sources(), &[], |_| Err("offline".to_owned())).is_err());
+}
+
 #[test]
 fn cache_round_trip_and_corruption() {
     let dir = tempfile::tempdir().unwrap();
@@ -289,7 +353,7 @@ fn downloads_real_lists() {
     let dir = tempfile::tempdir().unwrap();
     let config = config(&dir);
     let start = std::time::Instant::now();
-    let update = download_lists(&config).unwrap();
+    let update = download_lists(&config, &[]).unwrap();
     let download = start.elapsed();
     let mut shields = Shields::new(config.clone());
     let install_start = std::time::Instant::now();

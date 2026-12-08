@@ -99,6 +99,18 @@ pub struct Settings {
     /// Allow trusted scriptlets from the first-party uBlock Origin lists
     /// (needed for YouTube ads). Off = strict mode.
     pub trusted_scriptlets: bool,
+    /// Ask GitHub (at most once a day) whether a newer release exists.
+    pub update_check: bool,
+}
+
+/// What the last update check found. Kept apart from `Settings`: the user
+/// does not edit it, so saving settings never overwrites it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UpdateNotice {
+    /// Unix seconds of the last successful check.
+    pub last_check: Option<u64>,
+    /// Newest release tag seen (for example `v0.1.4`), if it was newer.
+    pub available: Option<String>,
 }
 
 impl Default for Settings {
@@ -111,6 +123,7 @@ impl Default for Settings {
             download_dir: None,
             ask_download: false,
             trusted_scriptlets: true,
+            update_check: true,
         }
     }
 }
@@ -146,6 +159,9 @@ const KEY_DISCARD: &str = "settings.discard_minutes";
 const KEY_DOWNLOAD_DIR: &str = "settings.download_dir";
 const KEY_ASK_DOWNLOAD: &str = "settings.ask_download";
 const KEY_TRUSTED_SCRIPTLETS: &str = "settings.trusted_scriptlets";
+const KEY_UPDATE_CHECK: &str = "settings.update_check";
+const KEY_UPDATE_LAST: &str = "update.last_check";
+const KEY_UPDATE_AVAILABLE: &str = "update.available";
 const NEVER: &str = "never";
 
 fn minutes_value(after: Option<Duration>) -> String {
@@ -201,7 +217,32 @@ impl SessionStore {
             .map(PathBuf::from);
         settings.ask_download = self.pref(KEY_ASK_DOWNLOAD)?.as_deref() == Some("1");
         settings.trusted_scriptlets = self.pref(KEY_TRUSTED_SCRIPTLETS)?.as_deref() != Some("0");
+        settings.update_check = self.pref(KEY_UPDATE_CHECK)?.as_deref() != Some("0");
         Ok(settings)
+    }
+
+    pub fn update_notice(&self) -> Result<UpdateNotice> {
+        Ok(UpdateNotice {
+            last_check: self
+                .pref(KEY_UPDATE_LAST)?
+                .and_then(|value| value.parse().ok()),
+            available: self
+                .pref(KEY_UPDATE_AVAILABLE)?
+                .filter(|tag| !tag.is_empty()),
+        })
+    }
+
+    pub fn set_update_notice(&self, notice: &UpdateNotice) -> Result<()> {
+        self.set_pref(
+            KEY_UPDATE_LAST,
+            &notice
+                .last_check
+                .map_or_else(String::new, |time| time.to_string()),
+        )?;
+        self.set_pref(
+            KEY_UPDATE_AVAILABLE,
+            notice.available.as_deref().unwrap_or(""),
+        )
     }
 
     /// Save settings. Invalid values are rejected before anything is written;
@@ -250,6 +291,10 @@ impl SessionStore {
                 "0"
             },
         )?;
+        self.set_pref(
+            KEY_UPDATE_CHECK,
+            if settings.update_check { "1" } else { "0" },
+        )?;
         Ok(())
     }
 }
@@ -264,6 +309,30 @@ mod tests {
 
     fn minutes(m: u64) -> Option<Duration> {
         Some(Duration::from_secs(m * 60))
+    }
+
+    #[test]
+    fn update_check_defaults_on_and_notice_round_trips() {
+        let store = store();
+        assert!(Settings::default().update_check);
+        assert!(store.settings().unwrap().update_check);
+        assert_eq!(store.update_notice().unwrap(), UpdateNotice::default());
+        let notice = UpdateNotice {
+            last_check: Some(1_800_000_000),
+            available: Some("v0.1.4".into()),
+        };
+        store.set_update_notice(&notice).unwrap();
+        assert_eq!(store.update_notice().unwrap(), notice);
+        // Saving settings neither touches nor depends on the notice.
+        store.set_settings(&Settings::default()).unwrap();
+        assert_eq!(store.update_notice().unwrap(), notice);
+        store
+            .set_update_notice(&UpdateNotice {
+                last_check: Some(1),
+                available: None,
+            })
+            .unwrap();
+        assert_eq!(store.update_notice().unwrap().available, None);
     }
 
     #[test]
@@ -282,6 +351,7 @@ mod tests {
             download_dir: Some(PathBuf::from("D:\\Downloads")),
             ask_download: true,
             trusted_scriptlets: false,
+            update_check: false,
         };
         store.set_settings(&settings).unwrap();
         assert_eq!(store.settings().unwrap(), settings);

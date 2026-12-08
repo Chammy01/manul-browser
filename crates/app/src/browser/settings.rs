@@ -242,6 +242,8 @@ enum SettingsRequest {
     ValidateSearch { template: String },
     #[serde(rename = "settings.updateLists")]
     UpdateLists,
+    #[serde(rename = "settings.openRelease")]
+    OpenRelease,
     #[serde(rename = "settings.pickFolder")]
     PickFolder,
     #[serde(rename = "settings.openProfile")]
@@ -263,6 +265,8 @@ struct SetRequest {
     /// Older pages do not send it; keep the safe default (on, as before).
     #[serde(default = "enabled")]
     trusted_scriptlets: bool,
+    #[serde(default = "enabled")]
+    update_check: bool,
 }
 
 fn enabled() -> bool {
@@ -313,6 +317,7 @@ impl SetRequest {
             download_dir,
             ask_download: self.ask_download,
             trusted_scriptlets: self.trusted_scriptlets,
+            update_check: self.update_check,
         };
         settings.validate()?;
         Ok(settings)
@@ -346,6 +351,7 @@ fn settings_json(settings: &Settings) -> Value {
         "defaultDownloadDir": default_download_dir().map(|dir| dir.to_string_lossy().into_owned()),
         "askDownload": settings.ask_download,
         "trustedScriptlets": settings.trusted_scriptlets,
+        "updateCheck": settings.update_check,
     })
 }
 
@@ -361,7 +367,7 @@ impl Browser {
     ) -> AppResult<Option<Value>> {
         let result = match serde_json::from_value(request)? {
             SettingsRequest::Get => {
-                if self.list_update.is_some() {
+                if self.refresh.in_flight.get() {
                     self.poll_lists();
                 }
                 self.settings_view()
@@ -384,7 +390,11 @@ impl Browser {
             SettingsRequest::UpdateLists => {
                 self.start_list_update();
                 self.poll_lists();
-                json!({ "updating": self.list_update.is_some() })
+                json!({ "updating": self.refresh.in_flight.get() })
+            }
+            SettingsRequest::OpenRelease => {
+                self.open_release_page();
+                Value::Null
             }
             SettingsRequest::PickFolder => {
                 let current = self.settings.borrow().download_dir.clone();
@@ -408,7 +418,7 @@ impl Browser {
             SettingsAction::Refresh => self.notify_pages(window, super::pages::PageData::Settings),
             SettingsAction::PollLists => {
                 self.settings_ui.polling = false;
-                if self.list_update.is_some() {
+                if self.refresh.in_flight.get() {
                     self.poll_lists();
                     Ok(())
                 } else {
@@ -439,15 +449,26 @@ impl Browser {
         view["lists"] = json!({
             "rules": shields.status.rule_count,
             "perList": shields.status.per_list.iter()
-                .map(|list| json!({ "name": list.name, "rules": list.rules }))
+                .map(|list| json!({
+                    "name": list.name,
+                    "rules": list.rules,
+                    "trusted": manul_shields::is_trusted_list(&list.name),
+                }))
                 .collect::<Vec<_>>(),
             "updatedAt": shields.status.last_updated
                 .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
                 .map(|age| age.as_secs()),
             "label": list_age(shields.status.last_updated),
-            "updating": self.list_update.is_some(),
-            "failed": self.list_update_failed,
+            "updating": self.refresh.in_flight.get(),
+            "failed": self.refresh.error.borrow().is_some(),
+            "error": self.refresh.error.borrow().clone(),
+            "scriptlets": match manul_shields::library::status(&shields.config) {
+                manul_shields::library::LibraryStatus::Ready => "ready",
+                manul_shields::library::LibraryStatus::Failed => "failed",
+                manul_shields::library::LibraryStatus::Missing => "missing",
+            },
         });
+        view["update"] = self.update_json();
         view["about"] = json!({
             "version": format!(
                 "{}{}",
@@ -475,6 +496,7 @@ mod tests {
             download_dir: None,
             ask_download: false,
             trusted_scriptlets: true,
+            update_check: true,
         }
     }
 
@@ -522,6 +544,26 @@ mod tests {
         let second = target_in_dir(dir.path(), suggested).unwrap();
         assert_eq!(second, dir.path().join("report (1).pdf"));
         assert!(target_in_dir(dir.path(), Path::new("")).is_none());
+    }
+
+    #[test]
+    fn update_check_toggle_maps_and_defaults_on() {
+        let mut off = request("google", "", 5, 30);
+        off.update_check = false;
+        assert!(!off.into_settings().unwrap().update_check);
+        assert!(
+            request("google", "", 5, 30)
+                .into_settings()
+                .unwrap()
+                .update_check
+        );
+        // An older page that does not send the field keeps checks on.
+        let set: SetRequest = serde_json::from_value(json!({
+            "startup": "restore", "search": "google", "custom": "", "sleep": 5,
+            "discard": 30, "downloadDir": null, "askDownload": false
+        }))
+        .unwrap();
+        assert!(set.update_check);
     }
 
     #[test]

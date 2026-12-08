@@ -335,3 +335,14 @@ fn only_first_party_ubo_lists_are_trusted() {
         );
     }
 }
+
+#[test]
+fn status_reports_missing_failed_and_ready() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(&dir);
+    assert_eq!(status(&config), LibraryStatus::Missing);
+    note_failure(&config);
+    assert_eq!(status(&config), LibraryStatus::Failed);
+    save(&config, &mini()).unwrap();
+    assert_eq!(status(&config), LibraryStatus::Ready);
+}

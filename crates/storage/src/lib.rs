@@ -123,7 +123,7 @@ pub use stats::{
     StatsTally,
 };
 mod settings;
-pub use settings::{SearchEngine, Settings, Startup};
+pub use settings::{SearchEngine, Settings, Startup, UpdateNotice};
 mod favicons;
 pub use favicons::FAVICON_MAX_BYTES;
 mod import;

@@ -294,6 +294,27 @@ pub fn note_failure(config: &ShieldsConfig) {
         .and_then(|()| fs::write(config.data_dir.join(FAILURE_MARKER), b""));
 }
 
+/// What Settings shows about the scriptlet library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryStatus {
+    /// Cached and readable.
+    Ready,
+    /// Not cached; the last download failed and is retried later.
+    Failed,
+    /// Not cached yet.
+    Missing,
+}
+
+pub fn status(config: &ShieldsConfig) -> LibraryStatus {
+    if load(config).is_some() {
+        LibraryStatus::Ready
+    } else if config.data_dir.join(FAILURE_MARKER).exists() {
+        LibraryStatus::Failed
+    } else {
+        LibraryStatus::Missing
+    }
+}
+
 /// True when the library is not cached and no failed attempt is recent.
 pub fn fetch_due(config: &ShieldsConfig) -> bool {
     load(config).is_none()

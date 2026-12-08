@@ -97,16 +97,18 @@ export component MainMenu inherits Window {
     title: "Manul Menu";
     no-frame: true;
     width: 272px;
-    height: 485px;
+    height: root.update-label != "" ? 528px : 485px;
     background: transparent;
     default-font-family: "Inter";
     in property <bool> private-window;
     /// Active tab zoom in percent (100 = default).
     in property <int> zoom-percent: 100;
+    /// "v0.1.4 available" when a newer release is known; empty hides the row.
+    in property <string> update-label;
     out property <length> menu-width: self.width;
     /// Item ids: "new-tab", "new-private-window", "history", "bookmarks",
     /// "downloads", "passwords", "scripts", "dashboard", "privacy",
-    /// "settings", "exit".
+    /// "settings", "exit", "update".
     callback activated(string);
     callback zoom-in();
     callback zoom-out();
@@ -118,8 +120,10 @@ export component MainMenu inherits Window {
     }
 
     // Keyboard selection (also follows the pointer): 0..6 rows above the zoom
-    // stepper, 7 = zoom, 8..10 rows below it, 11 = Element Zapper, 12 = Exit.
+    // stepper, 7 = zoom, 8..10 rows below it, 11 = Element Zapper, 12 = Exit,
+    // 13 = the update notice (only when `update-label` is set).
     property <int> selected: -1;
+    property <int> last-index: root.update-label != "" ? 13 : 12;
     function activate(index: int) {
         if (index == 0) { root.activated("new-tab"); }
         else if (index == 1) { root.activated("new-private-window"); }
@@ -134,6 +138,7 @@ export component MainMenu inherits Window {
         else if (index == 10) { root.activated("settings"); }
         else if (index == 11) { root.activated("zapper"); }
         else if (index == 12) { root.activated("exit"); }
+        else if (index == 13) { root.activated("update"); }
     }
 
     forward-focus: keys;
@@ -144,11 +149,11 @@ export component MainMenu inherits Window {
                 return accept;
             }
             if (event.text == Key.DownArrow || (event.text == Key.Tab && !event.modifiers.shift)) {
-                root.selected = root.selected >= 12 ? 0 : root.selected + 1;
+                root.selected = root.selected >= root.last-index ? 0 : root.selected + 1;
                 return accept;
             }
             if (event.text == Key.UpArrow || (event.text == Key.Tab && event.modifiers.shift) || event.text == Key.Backtab) {
-                root.selected = root.selected <= 0 ? 12 : root.selected - 1;
+                root.selected = root.selected <= 0 ? root.last-index : root.selected - 1;
                 return accept;
             }
             if (event.text == Key.Home) {
@@ -156,7 +161,7 @@ export component MainMenu inherits Window {
                 return accept;
             }
             if (event.text == Key.End) {
-                root.selected = 12;
+                root.selected = root.last-index;
                 return accept;
             }
             if (root.selected == 7 && event.text == Key.LeftArrow) {
@@ -343,6 +348,15 @@ export component MainMenu inherits Window {
                     selected: root.selected == 12;
                     hovered => { root.selected = 12; }
                     clicked => { root.activate(12); }
+                }
+                if root.update-label != "": MenuDivider { }
+                if root.update-label != "": MenuItem {
+                    label: root.update-label;
+                    glyph: Glyph.download;
+                    glyph-ink: #34c7b6;
+                    selected: root.selected == 13;
+                    hovered => { root.selected = 13; }
+                    clicked => { root.activate(13); }
                 }
             }
         }

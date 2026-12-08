@@ -41,11 +41,12 @@ mod recovery;
 mod settings;
 mod site;
 mod tabops;
+mod updates;
 mod userscripts;
 mod zapper;
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
     sync::mpsc::{self, Receiver},
@@ -98,6 +99,11 @@ pub struct Shared {
     privacy: privacy::PrivacyState,
     /// Whether the Shields filter lists are due for a refresh (normal window).
     refresh_lists: bool,
+    /// The list download in progress (one for the whole process) and the
+    /// last failure, shown in Settings.
+    refresh: Rc<ListRefresh>,
+    /// Update notice state (the check runs once per launch, from one window).
+    updates: Rc<updates::UpdateShared>,
     // ---- M5 ----
     vault: Rc<dyn Vault>,
     scripts: userscripts::ScriptsShared,
@@ -121,6 +127,7 @@ impl Shared {
         let privacy = privacy::PrivacyState::new(&store)?;
         let scripts = userscripts::ScriptsShared::new(&store)?;
         let settings = Rc::new(RefCell::new(store.settings()?));
+        let updates = Rc::new(updates::UpdateShared::new(store.update_notice()?));
         shields
             .borrow_mut()
             .engine
@@ -131,12 +138,41 @@ impl Shared {
             shields,
             privacy,
             refresh_lists,
+            refresh: Rc::default(),
+            updates,
             vault,
             scripts,
             settings,
             windows: Rc::default(),
         }))
     }
+}
+
+/// How often a running Manul re-checks whether the filter lists are due.
+const LIST_CHECK_INTERVAL: Duration = Duration::from_secs(3 * 60 * 60);
+
+/// Filter-list download state shared by all windows, so two windows never
+/// download at once and Settings shows the same result everywhere.
+#[derive(Default)]
+struct ListRefresh {
+    in_flight: Cell<bool>,
+    error: RefCell<Option<String>>,
+}
+
+/// Clears `in_flight` when dropped, so a window that closes mid-download
+/// cannot leave later refreshes blocked.
+struct InFlight(Rc<ListRefresh>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.in_flight.set(false);
+    }
+}
+
+/// The periodic refresh runs only in a normal window, only when the lists are
+/// due, and never while a download is already running.
+fn should_refresh(due: bool, in_flight: bool, private: bool) -> bool {
+    due && !in_flight && !private
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +230,10 @@ enum Action {
     ToggleShieldsPref(i32),
     UpdateLists,
     ListsReady,
+    /// Periodic check whether the filter lists are due.
+    ListsTick,
+    /// Poll the background update check.
+    UpdatePoll,
     Save,
     WebView(i32, u64, TabEvent),
     // ---- M3 ----
@@ -308,7 +348,11 @@ pub struct Browser {
     panel_open: bool,
     panel_blurring: bool,
     list_update: Option<Receiver<manul_shields::Result<ListUpdate>>>,
-    list_update_failed: bool,
+    list_guard: Option<InFlight>,
+    refresh: Rc<ListRefresh>,
+    list_timer: Timer,
+    updates: Rc<updates::UpdateShared>,
+    update_check: updates::UpdateCheck,
     /// M6: Shields counts since the last save (blocked requests feed the
     /// lifetime counter in both modes; the rest goes through `persist`).
     pending_stats: StatsDelta,
@@ -404,7 +448,11 @@ impl Browser {
                 panel_open: false,
                 panel_blurring: false,
                 list_update: None,
-                list_update_failed: false,
+                list_guard: None,
+                refresh: shared.refresh.clone(),
+                list_timer: Timer::default(),
+                updates: shared.updates.clone(),
+                update_check: updates::UpdateCheck::default(),
                 pending_stats: StatsDelta::default(),
                 tabs,
                 tab_rows,
@@ -473,6 +521,13 @@ impl Browser {
             }
             if !kind.is_private() {
                 state.autodelete_startup(window)?;
+                let dispatch = state.dispatch.clone();
+                state
+                    .list_timer
+                    .start(TimerMode::Repeated, LIST_CHECK_INTERVAL, move || {
+                        dispatch.send(Action::ListsTick);
+                    });
+                state.start_update_check();
             }
             let dispatch = state.dispatch.clone();
             state
@@ -778,6 +833,13 @@ impl Browser {
             }
             Action::UpdateLists => self.start_list_update(),
             Action::ListsReady => self.install_list_update(),
+            Action::ListsTick => {
+                let due = update_due(&self.shields.borrow().config);
+                if should_refresh(due, self.refresh.in_flight.get(), self.kind.is_private()) {
+                    self.start_list_update();
+                }
+            }
+            Action::UpdatePoll => self.poll_update_check(&window),
             Action::WebView(id, generation, event) => {
                 let counted = match &event {
                     TabEvent::RequestBlocked(url) => {
@@ -926,22 +988,31 @@ impl Browser {
         panel.set_hide_ad_boxes(shields.prefs.hide_ad_boxes);
         panel.set_list_age(list_age(shields.status.last_updated).into());
         panel.set_rule_count(format!("{} rules", shields.status.rule_count).into());
-        panel.set_updating(self.list_update.is_some());
-        panel.set_update_failed(self.list_update_failed);
+        panel.set_updating(self.refresh.in_flight.get());
+        panel.set_update_failed(self.refresh.error.borrow().is_some());
         self.publish_panel_site(panel);
     }
 
     fn start_list_update(&mut self) {
-        if self.list_update.is_some() {
+        if self.list_update.is_some() || self.refresh.in_flight.get() {
             return;
         }
-        let config = self.shields.borrow().config.clone();
+        let (config, cached) = {
+            let shields = self.shields.borrow();
+            let names: Vec<String> = shields
+                .status
+                .per_list
+                .iter()
+                .map(|list| list.name.clone())
+                .collect();
+            (shields.config.clone(), names)
+        };
         let (tx, rx) = mpsc::channel();
         let window = self.window.clone();
         let worker = std::thread::Builder::new()
             .name("manul-filter-download".into())
             .spawn(move || {
-                if tx.send(download_lists(&config)).is_ok() {
+                if tx.send(download_lists(&config, &cached)).is_ok() {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(window) = window.upgrade() {
                             window.invoke_shields_lists_ready();
@@ -949,9 +1020,13 @@ impl Browser {
                     });
                 }
             });
-        self.list_update_failed = worker.is_err();
         if worker.is_ok() {
+            *self.refresh.error.borrow_mut() = None;
+            self.refresh.in_flight.set(true);
+            self.list_guard = Some(InFlight(self.refresh.clone()));
             self.list_update = Some(rx);
+        } else {
+            *self.refresh.error.borrow_mut() = Some("Could not start the download.".into());
         }
         self.publish_panel();
     }
@@ -960,11 +1035,18 @@ impl Browser {
         let Some(rx) = self.list_update.take() else {
             return;
         };
+        self.list_guard = None;
         let mut shields = self.shields.borrow_mut();
-        self.list_update_failed = match rx.try_recv() {
-            Ok(Ok(update)) => shields.engine.install_update(update).is_err(),
-            _ => true,
+        let error = match rx.try_recv() {
+            Ok(Ok(update)) => shields
+                .engine
+                .install_update(update)
+                .err()
+                .map(|error| error.to_string()),
+            Ok(Err(error)) => Some(error.to_string()),
+            Err(_) => Some("The download did not finish.".to_owned()),
         };
+        *self.refresh.error.borrow_mut() = error;
         shields.status = shields.engine.status();
         drop(shields);
         self.publish_panel();
@@ -1658,5 +1740,29 @@ fn load_progress(stage: LoadStage) -> f32 {
         LoadStage::ContentLoading => 0.45,
         LoadStage::DomReady => 0.8,
         LoadStage::Completed => 1.0,
+    }
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+
+    #[test]
+    fn periodic_refresh_runs_only_when_due_idle_and_normal() {
+        assert!(should_refresh(true, false, false));
+        assert!(!should_refresh(false, false, false), "not due");
+        assert!(!should_refresh(true, true, false), "one download at a time");
+        assert!(
+            !should_refresh(true, false, true),
+            "never from a private window"
+        );
+    }
+
+    #[test]
+    fn closing_a_window_mid_download_frees_the_slot() {
+        let refresh = Rc::new(ListRefresh::default());
+        refresh.in_flight.set(true);
+        drop(InFlight(refresh.clone()));
+        assert!(!refresh.in_flight.get());
     }
 }

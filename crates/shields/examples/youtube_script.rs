@@ -4,7 +4,7 @@ fn main() {
     let config = manul_shields::ShieldsConfig {
         data_dir: dir.into(),
     };
-    let update = manul_shields::download_lists(&config).unwrap();
+    let update = manul_shields::download_lists(&config, &[]).unwrap();
     let mut shields = manul_shields::Shields::new(config);
     shields.install_update(update).unwrap();
     let url = std::env::args()

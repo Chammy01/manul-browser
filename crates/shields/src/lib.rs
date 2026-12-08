@@ -428,6 +428,13 @@ struct ListSource {
     hostnames: bool,
 }
 
+/// Whether the named default list may use trusted scriptlets.
+pub fn is_trusted_list(name: &str) -> bool {
+    DEFAULT_LISTS
+        .iter()
+        .any(|source| source.trusted && source.name == name)
+}
+
 const fn list(name: &'static str, url: &'static str) -> ListSource {
     ListSource {
         name,
@@ -477,42 +484,23 @@ const DEFAULT_LISTS: &[ListSource] = &[
 /// Download all default filter lists (blocking network I/O). Run on a
 /// background thread, then hand the result to `Shields::install_update` on
 /// the UI thread.
-pub fn download_lists(config: &ShieldsConfig) -> Result<ListUpdate> {
+///
+/// `cached` names the lists of the engine in use. If any of those fails to
+/// download this is an error and nothing is installed: a flaky connection
+/// must not drop a list (for instance a trusted one) from a working engine.
+pub fn download_lists(config: &ShieldsConfig, cached: &[String]) -> Result<ListUpdate> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .user_agent("Manul/0.1")
         .timeout_global(Some(Duration::from_secs(30)))
         .build()
         .into();
-    let mut lists: Vec<(String, bool)> = Vec::new();
-    let mut per_list = Vec::new();
-    for source in DEFAULT_LISTS {
-        let name = source.name;
-        match agent
-            .get(source.url)
+    let (lists, per_list) = collect_lists(DEFAULT_LISTS, cached, |url| {
+        agent
+            .get(url)
             .call()
             .and_then(|mut response| response.body_mut().read_to_string())
-        {
-            Ok(list) if !list.trim().is_empty() => {
-                let list = if source.hostnames {
-                    normalize_hostnames(&list)
-                } else {
-                    list
-                };
-                per_list.push(ListRuleCount {
-                    name: name.to_owned(),
-                    rules: count_rules(&list),
-                });
-                lists.push((list, source.trusted));
-            }
-            Ok(_) => eprintln!("Manul Shields skipped {name}: empty list"),
-            Err(error) => eprintln!("Manul Shields skipped {name}: {error}"),
-        }
-    }
-    if lists.is_empty() {
-        return Err(ShieldsError(
-            "all Shields filter list downloads failed".into(),
-        ));
-    }
+            .map_err(|error| error.to_string())
+    })?;
     // The scriptlet library is pinned: reuse the cache, download only when it
     // is missing. A failure leaves the lists usable and is retried next time.
     let resources = library::load(config).or_else(|| match library::download() {
@@ -539,6 +527,57 @@ pub fn download_lists(config: &ShieldsConfig) -> Result<ListUpdate> {
         SystemTime::now(),
         resources,
     ))
+}
+
+/// Downloaded list texts with their trust flag, and the rule counts.
+type Collected = (Vec<(String, bool)>, Vec<ListRuleCount>);
+
+/// Fetch every source with `fetch`. Sources that fail are skipped unless the
+/// current engine already has them (`cached`), which makes the update fail.
+fn collect_lists(
+    sources: &[ListSource],
+    cached: &[String],
+    fetch: impl Fn(&str) -> std::result::Result<String, String>,
+) -> Result<Collected> {
+    let mut lists = Vec::new();
+    let mut per_list = Vec::new();
+    let mut failed = Vec::new();
+    for source in sources {
+        let name = source.name;
+        match fetch(source.url) {
+            Ok(list) if !list.trim().is_empty() => {
+                let list = if source.hostnames {
+                    normalize_hostnames(&list)
+                } else {
+                    list
+                };
+                per_list.push(ListRuleCount {
+                    name: name.to_owned(),
+                    rules: count_rules(&list),
+                });
+                lists.push((list, source.trusted));
+            }
+            other => {
+                let reason = other.err().unwrap_or_else(|| "empty list".to_owned());
+                eprintln!("Manul Shields skipped {name}: {reason}");
+                if cached.iter().any(|known| known == name) {
+                    failed.push(name);
+                }
+            }
+        }
+    }
+    if lists.is_empty() {
+        return Err(ShieldsError(
+            "all Shields filter list downloads failed".into(),
+        ));
+    }
+    if !failed.is_empty() {
+        return Err(ShieldsError(format!(
+            "could not download {}; kept the previous lists",
+            failed.join(", ")
+        )));
+    }
+    Ok((lists, per_list))
 }
 
 /// Upgrade HTTP to HTTPS for public DNS names, preserving the port, path,

@@ -9,6 +9,7 @@ const sleepAfter = byId('sleepAfter');
 const discardAfter = byId('discardAfter');
 const askDownload = byId('askDownload');
 const trustedScriptlets = byId('trustedScriptlets');
+const updateCheck = byId('updateCheck');
 const updateButton = byId('updateLists');
 const hosts = {
   brave: 'search.brave.com',
@@ -73,11 +74,11 @@ function renderSearchDesc() {
 
 function renderLists(lists) {
   byId('ruleCount').textContent = lists.rules ? lists.rules.toLocaleString('en-US') : 'None yet';
-  byId('perListRules').replaceChildren(...lists.perList.map(({ name, rules }) => {
+  byId('perListRules').replaceChildren(...lists.perList.map(({ name, rules, trusted }) => {
     const row = document.createElement('div');
     const label = document.createElement('dt');
     const count = document.createElement('dd');
-    label.textContent = name;
+    label.textContent = trusted ? `${name} (trusted scriptlets)` : name;
     count.textContent = rules.toLocaleString('en-US');
     row.append(label, count);
     return row;
@@ -85,21 +86,29 @@ function renderLists(lists) {
   byId('perListRules').hidden = lists.perList.length === 0;
   byId('listsSub').textContent = (lists.updatedAt
     ? `Updated ${ago(lists.updatedAt)}` : 'Not downloaded yet')
-    + ' · checked automatically every 24 hours';
+    + ' · refreshed every 24 hours while Manul is open';
+  const scriptlets = byId('scriptletStatus');
+  scriptlets.className = 'row-desc';
+  scriptlets.textContent = {
+    ready: 'Loaded (uBlock Origin 1.77.4)',
+    missing: 'Not downloaded yet. It downloads with the next list update.',
+    failed: 'Missing: the last download failed. It is retried later.',
+  }[lists.scriptlets] || 'Unknown';
+  if (lists.scriptlets === 'failed') scriptlets.classList.add('err');
   const status = byId('updateStatus');
   status.className = 'row-desc';
   if (lists.updating) {
     sawUpdate = true;
     status.textContent = 'Downloading the lists…';
-  } else if (sawUpdate && lists.failed) {
-    status.textContent = 'Could not update. Check your connection and try again.';
+  } else if (lists.failed) {
+    status.textContent = `Could not update${lists.error ? `: ${lists.error}` : ''}. The lists in use are unchanged. It retries automatically.`;
     status.classList.add('err');
   } else if (sawUpdate) {
     status.textContent = 'Up to date';
     status.classList.add('ok');
   }
   // The row only appears while it has news: an update running, done, or failed.
-  status.closest('.row').hidden = !(lists.updating || sawUpdate);
+  status.closest('.row').hidden = !(lists.updating || lists.failed || sawUpdate);
   updating = lists.updating;
   byId('updateSpin').hidden = !updating;
   updateButton.disabled = updating;
@@ -129,6 +138,9 @@ function render(next) {
   byId('resetFolder').hidden = !state.downloadDir;
   askDownload.checked = state.askDownload;
   trustedScriptlets.checked = state.trustedScriptlets;
+  updateCheck.checked = state.updateCheck;
+  byId('updateRow').hidden = !state.update.available;
+  byId('updateAvail').textContent = state.update.available ? `${state.update.available} is available` : '';
   byId('aboutVersion').textContent = 'Manul ' + state.about.version;
   byId('aboutRuntime').textContent = state.about.runtime || 'Not found';
   byId('aboutProfile').textContent = state.about.profile;
@@ -153,6 +165,7 @@ function form(overrides = {}) {
     downloadDir: state.downloadDir,
     askDownload: askDownload.checked,
     trustedScriptlets: trustedScriptlets.checked,
+    updateCheck: updateCheck.checked,
     ...overrides,
   };
 }
@@ -223,6 +236,8 @@ sleepAfter.addEventListener('change', () => {
 discardAfter.addEventListener('change', () => save());
 askDownload.addEventListener('change', () => save());
 trustedScriptlets.addEventListener('change', () => save());
+updateCheck.addEventListener('change', () => save());
+byId('openRelease').addEventListener('click', () => run(() => request('settings.openRelease')));
 
 byId('pickFolder').addEventListener('click', () => run(async () => {
   const { path } = await request('settings.pickFolder');
