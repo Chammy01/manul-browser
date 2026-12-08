@@ -2,7 +2,7 @@
 
 https://github.com/user-attachments/assets/461c6fa5-976c-4050-9e0a-bda9a0a73280
 
-**[Download v0.1.0](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.0)** · Video not playing? [Open the MP4](https://github.com/Chammy01/manul-browser/releases/download/v0.1.0/manul-v0.1.0-demo.mp4)
+**[Download v0.1.1](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.1)** · Video not playing? [Open the MP4](https://github.com/Chammy01/manul-browser/releases/download/v0.1.0/manul-v0.1.0-demo.mp4)
 
 A Windows 11 browser built to stay light: a native [Slint](https://slint.dev) interface written in
 Rust over the Chromium-based Microsoft Edge WebView2 engine. Low memory use is the primary goal.
@@ -29,22 +29,22 @@ Element Zapper (`Alt+Shift+Z`), per-tab memory view, crash and hang recovery wit
 
 ## Install
 
-Pick one of two downloads from the [v0.1.0 release](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.0):
+Pick one of two downloads from the [v0.1.1 release](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.1):
 
-- **Installer:** `ManulSetup-0.1.0.exe`. Installs for your user without admin rights, adds a Start
+- **Installer:** `ManulSetup-0.1.1.exe`. Installs for your user without admin rights, adds a Start
   Menu shortcut (and an optional desktop shortcut) and an uninstall entry in Settings -> Apps.
   Uninstalling asks whether to also delete your profile.
-- **Portable zip:** `manul-v0.1.0-win-x64.zip`. Extract it anywhere and run `manul.exe`.
+- **Portable zip:** `manul-v0.1.1-win-x64.zip`. Extract it anywhere and run `manul.exe`.
 
 Check either file against `SHA256SUMS.txt`, for example
-`certutil -hashfile ManulSetup-0.1.0.exe SHA256`.
+`certutil -hashfile ManulSetup-0.1.1.exe SHA256`.
 
 You need the Microsoft Edge WebView2 Runtime, which comes preinstalled on Windows 11. **The
 installer and the exe are not code-signed**, so Windows SmartScreen will warn on first run: click
 **More info -> Run anyway**. There is no auto-updater (run the new installer, or replace the exe).
-Manul does not yet register itself as a default browser; that is planned
-([`docs/default-browser-spec.md`](docs/default-browser-spec.md)). Release notes:
-[`docs/release-notes-v0.1.0.md`](docs/release-notes-v0.1.0.md).
+The installer registers Manul in Windows Settings -> Default apps (you still pick it there; see
+[`docs/default-browser-spec.md`](docs/default-browser-spec.md)). The portable zip does not
+register anything. Release notes: [`docs/release-notes-v0.1.1.md`](docs/release-notes-v0.1.1.md).
 
 ## Build from source
 

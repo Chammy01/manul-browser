@@ -1,6 +1,6 @@
 # Default-browser support (Phase 2) - implementation spec
 
-Status: draft, not started. Scope: Balanced. Prerequisite for registering Manul in Windows
+Status: implemented in v0.1.1. Scope: Balanced. Prerequisite for registering Manul in Windows
 Settings -> Default apps. Today `manul.exe` ignores argv and has no single-instance guard
 (`crates/app/src/main.rs`), so a registered handler would start Manul without opening the link,
 and a second launch would fight the running instance for the same profile.
