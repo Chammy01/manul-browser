@@ -43,7 +43,9 @@ vulnerabilities.
 
 - Continuous integration: `.github/workflows/ci.yml` runs format, clippy `-D warnings` and tests on
   Windows for every push to `main` and every pull request, plus an advisory dependency audit.
-- `docs/memory.md` has refreshed benchmark numbers.
+- `docs/memory.md` and the README table have refreshed memory numbers (median of five runs: Manul
+  100.8 / 142.9 / 257.2 MiB against Brave 145.7 / 292.3 / 450.2 MiB at 1 / 5 / 10 tabs). They were
+  measured on the v0.1.4 candidate, not on v0.1.3, and the 10-tab spread was narrower than before.
 
 ## Testing
 

@@ -10,15 +10,17 @@ Rust over the Chromium-based Microsoft Edge WebView2 engine. Low memory use is t
 ## Memory
 
 Median private working set over the whole process tree, five runs, every tab visited once
-(Windows 11 build 26300, Brave 158). Full method: [`docs/memory.md`](docs/memory.md).
+(Windows 11 build 26300, Brave 158, measured 2026-12-09 on the v0.1.4 candidate). Full method and
+the earlier v0.1.0 numbers: [`docs/memory.md`](docs/memory.md).
 
 | Tabs | Manul (MiB) | Brave (MiB) |
 | ---: | ---: | ---: |
-| 1 | 99.6 | 143.7 |
-| 5 | 151.0 | 279.1 |
-| 10 | 374.8 | 559.5 |
+| 1 | 100.8 | 145.7 |
+| 5 | 142.9 | 292.3 |
+| 10 | 257.2 | 450.2 |
 
-At 10 tabs Manul's samples are bimodal (363-562 MiB), so the median comes with that range.
+At 10 tabs Manul's five samples ranged 233-281 MiB. Earlier runs on the same machine were wider
+(363-562 MiB), so treat single numbers with care.
 
 ## Features
 

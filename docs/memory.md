@@ -61,3 +61,24 @@ depending on whether WebView2 has applied the Low target to every background ren
 sample is taken, so quote the 10-tab figure as a median with its range (363-562 MiB). With Low
 off, Manul matches Brave at 5 tabs and is about 24% higher at 10: the Low target is what
 produces the active-session savings.
+
+## Active session, re-measured for v0.1.4 (Low on)
+
+Measured 2026-12-09 on Windows build 26300, WebView2 158.0.4370.61, Brave 158.1.100.62, release
+build of commit `7267c4d` (the v0.1.4 candidate; v0.1.3 plus the periodic list refresh and update
+check, which add one timer and one small request). Same method as the M8 table: fresh throwaway
+profiles, every tab visited for 1.5 seconds, back to the first tab, 20 seconds settle, one
+private-working-set sample per run (`python tools/membench.py --hydrate --low on`, five runs).
+Brave was re-measured in every run.
+
+| Session tabs | Manul run 1 / 2 / 3 / 4 / 5 (MiB) | Manul median | Brave run 1 / 2 / 3 / 4 / 5 (MiB) | Brave median |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 103.5 / 96.9 / 101.8 / 99.0 / 100.8 | **100.8** | 146.8 / 142.8 / 145.7 / 147.9 / 144.5 | **145.7** |
+| 5 | 142.9 / 166.6 / 142.7 / 145.4 / 142.8 | **142.9** | 288.9 / 292.3 / 293.8 / 294.5 / 281.8 | **292.3** |
+| 10 | 260.3 / 257.2 / 233.1 / 244.4 / 281.2 | **257.2** | 433.9 / 483.7 / 450.2 / 440.6 / 467.2 | **450.2** |
+
+Reading: Manul's median is about 31% below Brave at 1 tab, 51% below at 5 and 43% below at 10,
+and it was lower than Brave in the same run in 15 of 15 pairs. At 10 tabs the five Manul samples
+ranged 233-281 MiB; the bimodal 363-562 MiB spread of the M8 runs did not appear this time. Five
+runs on one machine do not show whether that came from the build or from the day, so the M8 table
+above stays as the earlier record.
