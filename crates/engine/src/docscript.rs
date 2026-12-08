@@ -1,11 +1,12 @@
 //! Document-start site scripts (Shields scriptlets).
 //!
 //! `AddScriptToExecuteOnDocumentCreated` is asynchronous: the script only
-//! applies to documents created after its completion handler ran. A script
-//! chosen at `NavigationStarting` would therefore race the navigation (YouTube
-//! reads its embedded player response while the document is being parsed). The
-//! `WebResourceRequested` event for the main document request supports a
-//! deferral, so the request is held until the script is registered.
+//! applies to documents created after its registration completed. It is sent at
+//! `NavigationStarting`, before the document request goes out, so it normally
+//! wins the race with the network (YouTube reads its embedded player response
+//! while the document is parsed). The navigation is never held: holding it
+//! (a `WebResourceRequested` deferral) stops WebView2 from completing the
+//! registration and the page never loads.
 //!
 //! One script is registered per tab at a time, for the host being loaded. It
 //! is removed when the tab navigates to another host or to a page without one.
@@ -16,11 +17,11 @@ use std::{cell::RefCell, rc::Rc};
 
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-    Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2WebResourceRequestedEventArgs},
+    Microsoft::Web::WebView2::Win32::ICoreWebView2,
 };
 use windows::core::HSTRING;
 
-use crate::{ContentHooks, interception::same_uri};
+use crate::ContentHooks;
 
 struct Registered {
     id: String,
@@ -33,8 +34,6 @@ struct State {
     /// URL of the main-frame navigation in progress (latest `NavigationStarting`).
     main_url: Option<String>,
     registered: Option<Registered>,
-    /// Host of a registration whose completion handler has not run yet.
-    in_flight: Option<String>,
 }
 
 /// Per-tab bookkeeping shared by the interception and cosmetic modules.
@@ -70,60 +69,29 @@ pub(crate) fn wrap(host: &str, script: &str) -> String {
 }
 
 impl DocScripts {
-    /// A main-frame navigation to `url` is starting. Drops a registration for
-    /// another host immediately (`RemoveScript…` takes effect synchronously).
-    pub(crate) fn note_navigation(&self, core: &ICoreWebView2, url: &str) {
-        let host = host_of(url);
-        let mut state = self.state.borrow_mut();
-        state.main_url = Some(url.to_owned());
-        if state
-            .registered
-            .as_ref()
-            .is_some_and(|registered| Some(&registered.host) != host.as_ref())
-        {
-            remove(core, &mut state);
-        }
-    }
-
-    /// Navigation to a page that never gets scripts (internal, non-http).
-    pub(crate) fn clear(&self, core: &ICoreWebView2) {
-        let mut state = self.state.borrow_mut();
-        state.main_url = None;
-        remove(core, &mut state);
-    }
-
-    /// True when a document-start script for `url`'s host is registered, so
-    /// the late (post-load) injection must not run the same scriptlets again.
-    pub(crate) fn covers(&self, url: &str) -> bool {
-        let host = host_of(url);
-        self.state
-            .borrow()
-            .registered
-            .as_ref()
-            .is_some_and(|registered| Some(&registered.host) == host.as_ref())
-    }
-
-    /// `WebResourceRequested` for a document request. Registers the page's
-    /// script before the request is sent when it is the main document.
-    pub(crate) fn on_document_request(
+    /// A main-frame navigation to `url` is starting (also for each redirect).
+    /// Registers the page's script, or drops a registration for another host.
+    ///
+    /// Nothing is held back: an earlier design deferred the document request
+    /// until registration completed, but WebView2 does not complete the
+    /// registration while the navigation is held, so pages never loaded. The
+    /// registration is sent before the request goes out and normally wins the
+    /// race with the network; if it has not completed when the page's late
+    /// cosmetic message arrives, the late injection still runs.
+    pub(crate) fn on_navigation(
         self: &Rc<Self>,
         core: &ICoreWebView2,
-        args: &ICoreWebView2WebResourceRequestedEventArgs,
         url: &str,
         hooks: &ContentHooks,
-    ) -> windows::core::Result<()> {
-        let is_main = self
-            .state
-            .borrow()
-            .main_url
-            .as_deref()
-            .is_some_and(|main| same_uri(main, url));
-        let Some(host) = host_of(url).filter(|_| is_main) else {
-            return Ok(());
+    ) {
+        let Some(host) = host_of(url) else {
+            self.clear(core);
+            return;
         };
+        self.state.borrow_mut().main_url = Some(url.to_owned());
         let Some(script) = (hooks.document_script)(url) else {
             remove(core, &mut self.state.borrow_mut());
-            return Ok(());
+            return;
         };
         let script = wrap(&host, &script);
         {
@@ -133,20 +101,26 @@ impl DocScripts {
                 .as_ref()
                 .is_some_and(|registered| registered.script == script)
             {
-                return Ok(());
+                return;
             }
             remove(core, &mut state);
-            state.in_flight = Some(host.clone());
         }
-        let deferral = unsafe { args.GetDeferral()? };
         let this = self.clone();
         let registered_script = script.clone();
+        let core_for_handler = core.clone();
         let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
             move |result, id| {
-                {
+                if result.is_ok() {
                     let mut state = this.state.borrow_mut();
-                    state.in_flight = None;
-                    if result.is_ok() {
+                    let stale = state.main_url.as_deref().and_then(host_of).as_ref() != Some(&host);
+                    if stale {
+                        // The tab moved on before the registration completed.
+                        let _ = unsafe {
+                            core_for_handler
+                                .RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id))
+                        };
+                    } else {
+                        remove(&core_for_handler, &mut state);
                         state.registered = Some(Registered {
                             id,
                             host,
@@ -154,17 +128,29 @@ impl DocScripts {
                         });
                     }
                 }
-                // Release the held request whether or not registration worked.
-                unsafe { deferral.Complete() }
+                Ok(())
             },
         ));
-        let started =
+        let _ =
             unsafe { core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler) };
-        if started.is_err() {
-            // The handler will not run: unblock the request ourselves.
-            self.state.borrow_mut().in_flight = None;
-        }
-        started.map(|_| ())
+    }
+
+    /// Navigation to a page that never gets scripts (internal, non-http).
+    pub(crate) fn clear(&self, core: &ICoreWebView2) {
+        let mut state = self.state.borrow_mut();
+        state.main_url = None;
+        remove(core, &mut state);
+    }
+
+    /// True when a completed document-start script for `url`'s host is
+    /// registered, so the late (post-load) injection must not run it again.
+    pub(crate) fn covers(&self, url: &str) -> bool {
+        let host = host_of(url);
+        self.state
+            .borrow()
+            .registered
+            .as_ref()
+            .is_some_and(|registered| Some(&registered.host) == host.as_ref())
     }
 }
 

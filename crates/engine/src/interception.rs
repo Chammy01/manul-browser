@@ -36,8 +36,6 @@ pub(crate) fn register(
             &WebResourceRequestedEventHandler::create(Box::new({
                 let environment = environment.clone();
                 let check = hooks.check_request.clone();
-                let hooks = hooks.clone();
-                let doc_scripts = doc_scripts.clone();
                 let emit = emit.clone();
                 move |sender, args| {
                     let (Some(sender), Some(args)) = (sender, args) else {
@@ -46,14 +44,13 @@ pub(crate) fn register(
                     let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                     args.ResourceContext(&mut context)?;
                     let resource_type = resource_type(context);
+                    // The event context alone cannot distinguish frame documents.
+                    if resource_type == "document" {
+                        return Ok(());
+                    }
                     let mut uri = PWSTR::null();
                     args.Request()?.Uri(&mut uri)?;
                     let url = take_pwstr(uri);
-                    // The event context alone cannot distinguish frame documents;
-                    // script registration matches the main document by URL.
-                    if resource_type == "document" {
-                        return doc_scripts.on_document_request(&sender, &args, &url, &hooks);
-                    }
                     if is_internal_url(&url) {
                         return Ok(());
                     }
@@ -155,7 +152,7 @@ fn canonical_uri(url: &str) -> Result<IUri> {
     unsafe { CreateUri(&HSTRING::from(url), Uri_CREATE_CANONICALIZE, None) }
 }
 
-pub(crate) fn same_uri(first: &str, second: &str) -> bool {
+fn same_uri(first: &str, second: &str) -> bool {
     first == second
         || (|| unsafe { canonical_uri(first)?.IsEqual(&canonical_uri(second)?) })()
             .is_ok_and(|equal| equal.as_bool())
@@ -167,7 +164,7 @@ fn navigation_starting(
     state: &RefCell<NavigationState>,
     hooks: &ContentHooks,
     emit: &dyn Fn(TabEvent),
-    doc_scripts: &DocScripts,
+    doc_scripts: &Rc<DocScripts>,
 ) -> Result<()> {
     let mut id = 0;
     let mut uri = PWSTR::null();
@@ -183,7 +180,7 @@ fn navigation_starting(
         doc_scripts.clear(sender);
         return Ok(());
     }
-    doc_scripts.note_navigation(sender, &url);
+    doc_scripts.on_navigation(sender, &url, hooks);
     let mut chain = {
         let mut state = state.borrow_mut();
         if redirected.as_bool() {

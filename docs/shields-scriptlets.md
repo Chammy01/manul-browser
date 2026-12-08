@@ -86,18 +86,24 @@ scriptlets. Bumping uBO means changing `UBO_VERSION`, `UBO_COMMIT`,
 
 ## Document-start injection
 
-`AddScriptToExecuteOnDocumentCreated` is asynchronous, so choosing the script at
-`NavigationStarting` would race YouTube reading its embedded player response.
-`crates/engine/src/docscript.rs` instead handles the main-document
-`WebResourceRequested` event: it asks the app for the page's script
-(`ContentHooks::document_script`), registers it and holds the request with a
-deferral until the registration completed. The script is wrapped to run only in
-the top frame and only on the host it was chosen for, is removed when the tab
-navigates to another host or an internal page, and is not registered for pages
-Shields is disabled on. The late (post-load) injection in `cosmetic.rs` is
-skipped when a document-start script already covers the page. Scripts stay in
-the document across YouTube's in-page (SPA) navigations, so later videos keep
-the hooks without re-injection.
+`AddScriptToExecuteOnDocumentCreated` is asynchronous, so the script must be
+registered before the document is created. `crates/engine/src/docscript.rs`
+asks the app for the page's script (`ContentHooks::document_script`) at
+`NavigationStarting` (and again for each redirect) and registers it before the
+document request goes out. The script is wrapped to run only in the top frame
+and only on the host it was chosen for, is removed when the tab navigates to
+another host or an internal page, and is not registered where Shields is
+disabled. A registration that completes after the tab moved on is removed.
+The late (post-load) injection in `cosmetic.rs` stays as a fallback and is
+skipped only when a completed document-start script already covers the page.
+Scripts stay in the document across YouTube's in-page (SPA) navigations.
+
+The navigation is deliberately **not** held while registering. An earlier
+version deferred the main-document `WebResourceRequested` event until the
+registration completed; WebView2 never completes the registration while the
+request is held, so every page with a site script (YouTube) hung at
+`about:blank`. The cost of not holding: if the registration loses the race with
+the network, the first load falls back to the late injection.
 
 ## Verification
 
