@@ -5,12 +5,16 @@ interface, designed around low memory use.
 
 ## Download and run
 
+- `ManulSetup-0.1.0.exe` (installer). Per-user install, no admin rights, Start Menu shortcut,
+  optional desktop shortcut, uninstall entry; uninstall asks before deleting your profile.
 - `manul-v0.1.0-win-x64.zip` (portable). Extract anywhere and run `manul.exe`.
-- Verify with `SHA256SUMS.txt` (`certutil -hashfile manul-v0.1.0-win-x64.zip SHA256`).
+- Verify either file with `SHA256SUMS.txt` (`certutil -hashfile <file> SHA256`).
 - **Requires the Microsoft Edge WebView2 Runtime**, which is preinstalled on Windows 11. It is
   not bundled. Tested with runtime 158.0.4370.61.
-- No installer, no auto-updater, **not code-signed**: Windows SmartScreen will warn on first run
-  (More info -> Run anyway). Update by replacing the exe; user data lives in your profile folder.
+- **Not code-signed**: Windows SmartScreen will warn on first run for both downloads (More info
+  -> Run anyway). No auto-updater; update by running the new installer or replacing the exe. User
+  data lives in your profile folder.
+- Not yet registered as a default browser (planned; see `docs/default-browser-spec.md`).
 - Windows 11 only.
 
 ## Highlights
