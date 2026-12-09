@@ -17,7 +17,7 @@ export { Theme } from "theme.slint";
 import { Icon, IconButton, Glyph } from "icons.slint";
 import { Motion } from "motion.slint";
 import { TabStrip, StripItem } from "tab-strip.slint";
-import { Theme } from "theme.slint";
+import { Theme, Bevel, PixelFrame, Sheen } from "theme.slint";
 
 // ============================================================================
 // CONTRACT FILE — the `AppWindow` public interface (structs, properties,
@@ -263,7 +263,7 @@ export component AppWindow inherits Window {
     }
 
     default-font-family: Theme.font-ui;
-    background: Theme.bg-window;
+    background: Theme.glass ? @linear-gradient(135deg, Theme.backdrop-1 0%, Theme.backdrop-0 45%, Theme.backdrop-2 75%, Theme.backdrop-3 100%) : Theme.bg-window;
     forward-focus: chrome;
     init => { chrome.focus(); }
     private property <string> previous-address;
@@ -427,7 +427,7 @@ export component AppWindow inherits Window {
         toolbar := Rectangle {
             y: strip.height;
             height: 48px;
-            background: Theme.bg-window;
+            background: Theme.bg-toolbar;
 
             HorizontalLayout {
                 padding-left: 12px;
@@ -460,6 +460,20 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                // Old-School toolbar: a grip and an "Address" label (D13).
+                if Theme.bevel && !root.compact-toolbar: Rectangle {
+                    width: 2px;
+                    Rectangle { x: 0px; y: 10px; width: 1px; height: 28px; background: Theme.bevel-lo; }
+                    Rectangle { x: 1px; y: 10px; width: 1px; height: 28px; background: Theme.bevel-hi; }
+                }
+                if Theme.bevel && !root.compact-toolbar: Text {
+                    text: "Address";
+                    color: Theme.ink-display;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+
                 Rectangle {
                     min-width: 180px;
                     horizontal-stretch: 1;
@@ -470,20 +484,23 @@ export component AppWindow inherits Window {
                         property <length> actions-width: (root.key-visible ? 28px : 0px) + (root.pip-visible ? 28px : 0px);
                         y: 7px;
                         height: 34px;
-                        border-radius: 8px * Theme.round;
-                        border-width: 1px;
-                        border-color: address.has-focus ? root.accent : address-hover.has-hover ? Theme.border-mid : Theme.border-subtle;
+                        border-radius: min(Theme.r-field, self.height / 2);
+                        border-width: Theme.bevel || Theme.pixel ? 0px : Theme.soft ? Theme.accent-border : 1px;
+                        border-color: address.has-focus ? root.accent : address-hover.has-hover ? Theme.border-mid : Theme.soft ? Theme.border-strong : Theme.border-subtle;
                         background: address.has-focus ? Theme.bg-surface-focus : Theme.bg-surface;
 
-                        if address.has-focus: Rectangle {
+                        if address.has-focus && !Theme.bevel: Rectangle {
                             x: -2px;
                             y: -2px;
                             width: parent.width + 4px;
                             height: parent.height + 4px;
-                            border-radius: 10px * Theme.round;
+                            border-radius: Theme.round == 0 ? 0px : min(Theme.r-field + 2px, self.height / 2);
                             border-width: 2px;
                             border-color: root.accent.with-alpha(0.16);
                         }
+                        if Theme.glass: Sheen { border-radius: parent.border-radius; }
+                        if Theme.bevel: Bevel { sunken: true; }
+                        if Theme.pixel: PixelFrame {}
 
                         Rectangle {
                             visible: address-box.pill-width > 0px;
@@ -510,7 +527,7 @@ export component AppWindow inherits Window {
                                 width: max(0px, parent.width - 26px);
                                 height: 22px;
                                 text: root.container-name;
-                                color: root.container-color == #2d5b8a ? Theme.selection-ink : root.container-color;
+                                color: !Theme.dark ? Theme.ink-primary : root.container-color == #2d5b8a ? Theme.selection-ink : root.container-color;
                                 font-size: 11px;
                                 font-weight: 600;
                                 letter-spacing: 0.1px;
@@ -533,7 +550,7 @@ export component AppWindow inherits Window {
                             height: parent.height;
                             visible: root.address-text.is-empty;
                             text: root.private-window ? "Search privately or enter a website" : "Search or enter a website";
-                            color: Theme.ink-dim;
+                            color: Theme.manul ? Theme.ink-dim : Theme.ink-muted;
                             font-size: 13px;
                             vertical-alignment: center;
                             overflow: elide;
@@ -545,6 +562,7 @@ export component AppWindow inherits Window {
                             height: parent.height;
                             text <=> root.address-text;
                             font-size: 13px;
+                            font-family: Theme.url-mono ? Theme.font-mono : Theme.font-ui;
                             color: Theme.ink-display;
                             selection-background-color: root.private-window ? root.accent : Theme.selection;
                             selection-foreground-color: root.private-window ? Theme.bg-page : Theme.on-selection;
@@ -629,13 +647,17 @@ export component AppWindow inherits Window {
                     shields-button := Rectangle {
                         y: 7px;
                         height: 34px;
-                        border-radius: 8px * Theme.round;
-                        border-width: 1px;
+                        border-radius: min(Theme.r-field, self.height / 2);
+                        border-width: Theme.bevel || Theme.pixel ? 0px : 1px;
                         border-color: !root.shields-up ? Theme.border-mid : root.protection-accent.with-alpha(shields-pointer.has-hover ? 0.52 : 0.28);
                         background: shields-pointer.has-hover ? Theme.key-bg : Theme.shields-bg;
                         accessible-role: button;
                         accessible-label: root.shields-up ? "Shields, " + root.shields-blocked-count + " blocked" : "Shields down";
                         accessible-action-default => { root.shields-clicked(); }
+
+                        if Theme.glass: Sheen { border-radius: parent.border-radius; }
+                        if Theme.bevel: Bevel { sunken: shields-pointer.pressed; }
+                        if Theme.pixel: PixelFrame {}
 
                         shields-content := HorizontalLayout {
                             padding-left: 10px;
@@ -645,7 +667,7 @@ export component AppWindow inherits Window {
                                 y: 9.5px;
                                 icon-size: 15px;
                                 commands: Glyph.shield;
-                                ink: root.shields-up ? (Theme.shields-bg == Theme.bg-surface ? root.protection-accent : Theme.shields-ink) : Theme.ink-icon-dim;
+                                ink: root.shields-up ? (Theme.pixel ? Theme.shields-ink : root.protection-accent) : Theme.ink-icon-dim;
                             }
                             if !root.compact-toolbar: Text {
                                 text: "Shields";
@@ -660,10 +682,11 @@ export component AppWindow inherits Window {
                                     y: 7px;
                                     height: 20px;
                                     border-radius: 10px * Theme.round;
-                                    background: root.private-window ? @linear-gradient(135deg, Theme.accent-private, Theme.accent) : @linear-gradient(135deg, Theme.accent, Theme.accent-private);
+                                    background: Theme.pixel ? Theme.bg-surface
+                                        : root.private-window ? @linear-gradient(135deg, Theme.accent-private, Theme.accent) : @linear-gradient(135deg, Theme.accent, Theme.accent-private);
                                     count := Text {
                                         text: root.shields-blocked-count;
-                                        color: Theme.on-accent;
+                                        color: Theme.pixel ? Theme.accent : Theme.on-accent;
                                         font-size: 11px;
                                         font-weight: 700;
                                         horizontal-alignment: center;

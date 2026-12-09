@@ -212,7 +212,7 @@ export component CommandPalette inherits Window {
                             Text {
                                 opacity: row.has-favicon ? 1 - favicon-image.opacity : 1;
                                 text: row.icon;
-                                color: highlighted ? Theme.accent-2 : Theme.ink-secondary;
+                                color: highlighted && !Theme.bevel ? Theme.accent-2 : Theme.ink-secondary;
                                 font-size: 11px;
                                 font-weight: 700;
                                 vertical-alignment: center;
@@ -224,14 +224,14 @@ export component CommandPalette inherits Window {
                             alignment: center;
                             Text {
                                 text: row.title;
-                                color: Theme.ink-display;
+                                color: highlighted ? Theme.on-row-selected : Theme.ink-display;
                                 font-size: 13px;
                                 font-weight: 500;
                                 overflow: elide;
                             }
                             Text {
                                 text: row.detail;
-                                color: Theme.ink-hint;
+                                color: highlighted && Theme.bevel ? Theme.on-row-selected : Theme.ink-hint;
                                 font-size: 11.5px;
                                 overflow: elide;
                             }
@@ -284,7 +284,7 @@ export component CommandPalette inherits Window {
                 width: parent.width - 2px;
                 height: 43px;
                 background: Theme.bg-sunken;
-                Rectangle { height: 1px; background: Theme.border-subtle; }
+                Rectangle { y: 0px; height: 1px; background: Theme.border-subtle; }
                 HorizontalLayout {
                     padding-left: 15px;
                     padding-right: 15px;

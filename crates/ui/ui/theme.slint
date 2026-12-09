@@ -108,4 +108,40 @@ export global Theme {
     out property <bool> pixel: root.frame == 3;
     out property <bool> bevel: root.frame == 4;
     out property <brush> popup-fill: @linear-gradient(180deg, root.popup-top, root.popup-bottom);
+    out property <bool> manul: root.mark == 0;
+    out property <bool> scifi: root.mark == 3;
+    /// Caption-bar fill behind the tab row (Old-School gradient, Cottage beam).
+    /// Ink on that caption fill.
+    out property <color> caption-ink: root.bevel ? root.bg-surface : root.chrome-icon;
+    out property <brush> caption: root.bevel || root.pixel
+        ? @linear-gradient(90deg, root.caption-from, root.caption-to) : root.bg-chrome;
+}
+
+/// Classic 3D edge drawn over its parent (Old-School frame).
+export component Bevel inherits Rectangle {
+    in property <bool> sunken;
+    Rectangle { x: 0; y: 0; height: 1px; background: root.sunken ? Theme.bevel-lo : Theme.bevel-hi; }
+    Rectangle { x: 0; y: 0; width: 1px; background: root.sunken ? Theme.bevel-lo : Theme.bevel-hi; }
+    Rectangle { x: 0; y: root.height - 1px; height: 1px; background: root.sunken ? Theme.bevel-hi : Theme.bevel-dark; }
+    Rectangle { x: root.width - 1px; y: 0; width: 1px; background: root.sunken ? Theme.bevel-hi : Theme.bevel-dark; }
+    if root.sunken: Rectangle { x: 1px; y: 1px; width: root.width - 2px; height: 1px; background: Theme.bevel-dark; }
+    if root.sunken: Rectangle { x: 1px; y: 1px; width: 1px; height: root.height - 2px; background: Theme.bevel-dark; }
+    if !root.sunken: Rectangle { x: 1px; y: root.height - 2px; width: root.width - 2px; height: 1px; background: Theme.bevel-lo; }
+    if !root.sunken: Rectangle { x: root.width - 2px; y: 1px; width: 1px; height: root.height - 2px; background: Theme.bevel-lo; }
+}
+
+/// 2px pixel-art outline with open (stepped) corners (Cozy Cottage frame).
+export component PixelFrame inherits Rectangle {
+    in property <bool> open-bottom;
+    Rectangle { x: 2px; y: 0; width: root.width - 4px; height: 2px; background: Theme.bevel-dark; }
+    if !root.open-bottom: Rectangle { x: 2px; y: root.height - 2px; width: root.width - 4px; height: 2px; background: Theme.bevel-dark; }
+    Rectangle { x: 0; y: 2px; width: 2px; height: root.height - (root.open-bottom ? 2px : 4px); background: Theme.bevel-dark; }
+    Rectangle { x: root.width - 2px; y: 2px; width: 2px; height: root.height - (root.open-bottom ? 2px : 4px); background: Theme.bevel-dark; }
+}
+
+/// Specular sheen and bright rim for Liquid Glass surfaces (no blur, D11).
+export component Sheen inherits Rectangle {
+    background: @linear-gradient(180deg, #ffffffb3 0%, #ffffff2e 46%, #ffffff00 54%, #ffffff38 100%);
+    border-width: 1px;
+    border-color: #fffffff2;
 }

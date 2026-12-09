@@ -1,6 +1,6 @@
 import { Icon, IconButton, Glyph } from "icons.slint";
 import { Motion } from "motion.slint";
-import { Theme } from "theme.slint";
+import { Theme, Bevel, PixelFrame, Sheen } from "theme.slint";
 
 export struct StripItem {
     id: int,
@@ -116,7 +116,7 @@ component StripCell inherits Rectangle {
                 text: root.item.label;
                 font-size: 11px;
                 font-weight: 600;
-                color: root.item.accent;
+                color: Theme.bevel || Theme.pixel ? Theme.caption-ink : Theme.dark ? root.item.accent : Theme.ink-primary;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -129,10 +129,15 @@ component StripCell inherits Rectangle {
 
         if !root.item.chip: Rectangle {
             width: root.width;
-            border-top-left-radius: 7px * Theme.round;
-            border-top-right-radius: 7px * Theme.round;
-            border-width: root.item.active ? 1px : 0px;
-            border-color: Theme.border-subtle;
+            // Kawaii tabs float as pills; every other theme keeps the top-rounded tab.
+            y: Theme.soft ? 2px : 0px;
+            height: Theme.soft ? root.height - 5px : root.height;
+            border-top-left-radius: min(Theme.r-tab, self.height / 2);
+            border-top-right-radius: min(Theme.r-tab, self.height / 2);
+            border-bottom-left-radius: Theme.soft ? self.height / 2 : 0px;
+            border-bottom-right-radius: Theme.soft ? self.height / 2 : 0px;
+            border-width: root.item.active && !Theme.bevel && !Theme.pixel ? Theme.accent-border : 0px;
+            border-color: Theme.soft ? Theme.accent : Theme.border-subtle;
             background: root.dragging ? Theme.control-hover : root.item.active ? Theme.tab-active : tab-pointer.has-hover ? Theme.tab-hover : Theme.tab-idle;
             drop-shadow-blur: root.dragging ? 12px : 0px;
             drop-shadow-offset-y: root.dragging ? 4px : 0px;
@@ -140,6 +145,18 @@ component StripCell inherits Rectangle {
             accessible-role: tab;
             accessible-label: root.item.label;
             accessible-action-default => { root.activated(); }
+
+            if Theme.glass && root.item.active: Sheen {
+                border-top-left-radius: parent.border-top-left-radius;
+                border-top-right-radius: parent.border-top-right-radius;
+            }
+            if Theme.bevel: Bevel {}
+            if Theme.pixel: PixelFrame { open-bottom: true; }
+            if Theme.scifi && root.item.active: Rectangle {
+                y: 0px;
+                height: 2px;
+                background: Theme.accent;
+            }
 
             HorizontalLayout {
                 padding-left: root.item.pinned ? 12px : 10px;
@@ -166,7 +183,7 @@ component StripCell inherits Rectangle {
                         property <bool> show-favicon: root.item.has-favicon && !root.item.loading && !root.item.internal;
                         background: root.item.crashed || root.item.internal || self.show-favicon ? transparent
                             : root.item.active && root.accent == #34c7b6
-                            ? @linear-gradient(135deg, Theme.selection, Theme.accent)
+                            ? (Theme.manul ? @linear-gradient(135deg, Theme.selection, Theme.accent) : Theme.accent)
                             : root.accent.with-alpha(0.16);
                         opacity: root.item.sleeping ? 0.45 : 1;
 
@@ -208,7 +225,9 @@ component StripCell inherits Rectangle {
                         if !root.item.crashed && !root.item.loading && !root.item.internal: Text {
                             opacity: parent.show-favicon ? 1 - favicon-image.opacity : 1;
                             text: root.item.initial;
-                            color: root.item.active ? Theme.ink-display : root.accent;
+                            color: root.item.active && root.accent == #34c7b6 && !Theme.manul ? Theme.on-accent
+                                : root.item.active ? Theme.ink-display
+                                : Theme.dark ? root.accent : Theme.ink-primary;
                             font-size: 10px;
                             font-weight: 700;
                             horizontal-alignment: center;
@@ -366,7 +385,7 @@ export component TabStrip inherits Rectangle {
     }
 
     height: 42px;
-    background: Theme.bg-chrome;
+    background: Theme.caption;
 
     TouchArea {
         private property <duration> last-press: -1s;
@@ -429,19 +448,19 @@ export component TabStrip inherits Rectangle {
         border-radius: 6px * Theme.round;
         border-width: 1px;
         border-color: Theme.accent-private.with-alpha(0.341);
-        background: Theme.accent-private.with-alpha(0.141);
+        background: Theme.bevel || Theme.pixel ? Theme.accent-private : Theme.accent-private.with-alpha(0.141);
         Icon {
             x: 9px;
             y: 5.5px;
             icon-size: 13px;
             commands: Glyph.mask;
-            ink: Theme.accent-private;
+            ink: Theme.bevel || Theme.pixel ? Theme.caption-ink : Theme.accent-private;
         }
         Text {
             x: 27px;
             height: parent.height;
             text: "Private";
-            color: Theme.accent-private;
+            color: Theme.bevel || Theme.pixel ? Theme.caption-ink : Theme.accent-private;
             font-size: 11px;
             font-weight: 600;
             letter-spacing: 0.15px;
@@ -519,7 +538,10 @@ export component TabStrip inherits Rectangle {
                     icon-size: 14px;
                     glyph: Glyph.plus;
                     label: "New tab";
-                    ink: Theme.chrome-icon;
+                    ink: Theme.bevel ? Theme.ink-display : Theme.chrome-icon;
+                    raised: Theme.bevel;
+                    face-inset-x: 3px;
+                    face-inset-y: 3px;
                     clicked => { root.activate-chrome(); root.new-tab(); }
                     right-clicked => { root.new-tab-menu(new-tab-buttons.absolute-position.x + 2px); }
                 }
@@ -531,7 +553,10 @@ export component TabStrip inherits Rectangle {
                     icon-size: 12px;
                     glyph: Glyph.chevron-down;
                     label: "New tab options";
-                    ink: Theme.chrome-icon;
+                    ink: Theme.bevel ? Theme.ink-display : Theme.chrome-icon;
+                    raised: Theme.bevel;
+                    face-inset-x: 3px;
+                    face-inset-y: 3px;
                     clicked => { root.new-tab-menu(new-tab-buttons.absolute-position.x + 2px); }
                 }
             }
@@ -547,8 +572,11 @@ export component TabStrip inherits Rectangle {
             height: 42px;
             border-radius: 0px;
             icon-size: 12px;
-            ink: Theme.chrome-icon;
-            hover-background: Theme.hover-overlay;
+            ink: Theme.bevel ? Theme.ink-display : Theme.chrome-icon;
+            hover-background: Theme.bevel ? transparent : Theme.hover-overlay;
+            raised: Theme.bevel;
+            face-inset-x: 11px;
+            face-inset-y: 11px;
             glyph: Glyph.minimize;
             label: "Minimize window";
             clicked => { root.minimize(); }
@@ -558,8 +586,11 @@ export component TabStrip inherits Rectangle {
             height: 42px;
             border-radius: 0px;
             icon-size: 12px;
-            ink: Theme.chrome-icon;
-            hover-background: Theme.hover-overlay;
+            ink: Theme.bevel ? Theme.ink-display : Theme.chrome-icon;
+            hover-background: Theme.bevel ? transparent : Theme.hover-overlay;
+            raised: Theme.bevel;
+            face-inset-x: 11px;
+            face-inset-y: 11px;
             glyph: root.maximized ? Glyph.restore : Glyph.maximize;
             label: root.maximized ? "Restore window" : "Maximize window";
             clicked => { root.maximize(); }
@@ -569,8 +600,13 @@ export component TabStrip inherits Rectangle {
             height: 42px;
             border-radius: 0px;
             icon-size: 12px;
-            ink: Theme.chrome-icon;
-            hover-background: Theme.close-hover;
+            ink: Theme.bevel ? Theme.ink-display : Theme.chrome-icon;
+            hover-background: Theme.bevel ? transparent : Theme.close-hover;
+            // Windows draws the close glyph white on its red hover.
+            hover-ink: Theme.bevel || Theme.manul ? Theme.ink-display : #ffffff;
+            raised: Theme.bevel;
+            face-inset-x: 11px;
+            face-inset-y: 11px;
             glyph: Glyph.close;
             label: "Close window";
             clicked => { root.close(); }

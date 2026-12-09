@@ -1,4 +1,4 @@
-import { Theme } from "theme.slint";
+import { Theme, Bevel } from "theme.slint";
 export global Glyph {
     out property <string> close: "M6 6L18 18M18 6L6 18";
     out property <string> crosshair: "M12 2V6M12 18V22M2 12H6M18 12H22M19 12A7 7 0 1 1 5 12A7 7 0 1 1 19 12Z";
@@ -58,6 +58,10 @@ export component IconButton inherits Rectangle {
     in property <brush> hover-background: Theme.bg-hover;
     in property <color> hover-ink: Theme.ink-display;
     in property <bool> filled;
+    /// v0.1.7 Old-School: draw a raised button face inset by these margins.
+    in property <bool> raised;
+    in property <length> face-inset-x: 0px;
+    in property <length> face-inset-y: 0px;
     callback clicked;
     callback right-clicked;
     out property <bool> hovered: pointer.has-hover;
@@ -70,6 +74,15 @@ export component IconButton inherits Rectangle {
     accessible-label: root.label;
     accessible-enabled: root.enabled;
     accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    if root.raised: Rectangle {
+        x: root.face-inset-x;
+        y: root.face-inset-y;
+        width: root.width - 2 * root.face-inset-x;
+        height: root.height - 2 * root.face-inset-y;
+        background: Theme.bg-window;
+        Bevel { sunken: pointer.pressed; }
+    }
 
     Icon {
         x: (parent.width - self.width) / 2;

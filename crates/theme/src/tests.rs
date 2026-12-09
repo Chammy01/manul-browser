@@ -127,6 +127,16 @@ fn paired_fills_meet_aa() {
                 t.row_selected,
             ),
             ("shields_ink/shields_bg", t.shields_ink, t.shields_bg),
+            // Chrome pairings the Slint UI draws (v0.1.7 chrome audit).
+            (
+                "on_row_selected/row_highlight",
+                t.on_row_selected,
+                t.row_highlight,
+            ),
+            ("on_accent/accent_private", t.on_accent, t.accent_private),
+            ("ink_display/tab_active", t.ink_display, t.tab_active),
+            ("ink_display/bg_toolbar", t.ink_display, t.bg_toolbar),
+            ("ink_primary/control", t.ink_primary, t.control),
         ];
         for (name, ink, fill) in pairs {
             let (ratio, on) = worst(t, ink, &[(name, fill)]);
