@@ -2,7 +2,7 @@
 
 https://github.com/user-attachments/assets/be842971-6df7-46ef-b1d7-7263b16775af
 
-**[Download v0.1.7](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.7)** · Video not playing? [Open the MP4](https://github.com/Chammy01/manul-browser/releases/download/v0.1.2/manul-demo.mp4)
+**[Download v0.1.8](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.8)** · Video not playing? [Open the MP4](https://github.com/Chammy01/manul-browser/releases/download/v0.1.2/manul-demo.mp4)
 
 A Windows 11 browser built to stay light: a native [Slint](https://slint.dev) interface written in
 Rust over the Chromium-based Microsoft Edge WebView2 engine. Low memory use is the primary goal.
@@ -29,7 +29,8 @@ history, downloads (pause/resume, SHA-256), containers, private windows, Shields
 blocking), strict DNS-over-HTTPS option, cookie auto-delete, per-site fingerprint protection,
 Element Zapper (`Alt+Shift+Z`), per-tab memory view, crash and hang recovery with session restore.
 Six themes (Settings -> Appearance): Manul Dark (default), Liquid Glass, Kawaii, Sci-Fi, Cozy Cottage
-and Old-School.
+and Old-School. Each theme has its own new tab page: favorite and recent sites (pin, hide with Undo,
+full keyboard control) over an animated background that pauses 25 s after your last input.
 
 ## Themes
 
@@ -43,19 +44,19 @@ Pick one in Settings -> Appearance; it applies at once to every window and Manul
 | **Cozy Cottage** | **Old-School** |
 | ![Cozy Cottage theme](docs/screenshots/themes/cottage.png) | ![Old-School theme](docs/screenshots/themes/retro.png) |
 
-New tab page with sample sites, rendered off-screen from the v0.1.7 code.
+Rendered off-screen from the v0.1.7 code; v0.1.8 redesigns the new tab page for each theme.
 
 ## Install
 
-Pick one of two downloads from the [v0.1.7 release](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.7):
+Pick one of two downloads from the [v0.1.8 release](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.8):
 
-- **Installer:** `ManulSetup-0.1.7.exe`. Installs for your user without admin rights, adds a Start
+- **Installer:** `ManulSetup-0.1.8.exe`. Installs for your user without admin rights, adds a Start
   Menu shortcut (and an optional desktop shortcut) and an uninstall entry in Settings -> Apps.
   Uninstalling asks whether to also delete your profile.
-- **Portable zip:** `manul-v0.1.7-win-x64.zip`. Extract it anywhere and run `manul.exe`.
+- **Portable zip:** `manul-v0.1.8-win-x64.zip`. Extract it anywhere and run `manul.exe`.
 
 Check either file against `SHA256SUMS.txt`, for example
-`certutil -hashfile ManulSetup-0.1.7.exe SHA256`.
+`certutil -hashfile ManulSetup-0.1.8.exe SHA256`.
 
 You need the Microsoft Edge WebView2 Runtime, which comes preinstalled on Windows 11. **The
 installer and the exe are not code-signed**, so Windows SmartScreen will warn on first run: click
@@ -67,7 +68,7 @@ catches corrupted downloads; it does not prove who built the file (the installer
 The portable zip only links to the release page: replace the exe to update.
 The installer registers Manul in Windows Settings -> Default apps (you still pick it there; see
 [`docs/default-browser-spec.md`](docs/default-browser-spec.md)). The portable zip does not
-register anything. Release notes: [`docs/release-notes-v0.1.7.md`](docs/release-notes-v0.1.7.md).
+register anything. Release notes: [`docs/release-notes-v0.1.8.md`](docs/release-notes-v0.1.8.md).
 
 ## Known limitations
 

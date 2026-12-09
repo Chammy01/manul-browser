@@ -5,7 +5,7 @@
 param(
   [string]$Exe = 'E:\cargo-target\release\manul.exe',
   [string]$OutDir = 'E:\cargo-target\dist\installer',
-  [string]$Version = '0.1.7',
+  [string]$Version = '0.1.8',
   # Also build manul-v<version>-win-x64.zip (manul.exe, LICENSE, README.txt at the root).
   [switch]$Zip
 )
