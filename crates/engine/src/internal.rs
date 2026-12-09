@@ -164,6 +164,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/newtab" => (html, include_str!("../pages/newtab.html").as_bytes()),
         "/newtab.css" => (css, include_str!("../pages/newtab.css").as_bytes()),
         "/newtab.js" => (js, include_str!("../pages/newtab.js").as_bytes()),
+        // v0.1.8: per-theme new-tab presentation and motion (newtab only).
+        "/newtab-themes.css" => (css, include_str!("../pages/newtab-themes.css").as_bytes()),
         "/settings" => (html, include_str!("../pages/settings.html").as_bytes()),
         "/settings.css" => (css, include_str!("../pages/settings.css").as_bytes()),
         "/settings.js" => (js, include_str!("../pages/settings.js").as_bytes()),

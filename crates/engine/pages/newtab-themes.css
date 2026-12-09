@@ -1,0 +1,96 @@
+/* ------------------------------------------------------------------
+   v0.1.8: per-theme manul://newtab presentation and ambient motion
+   (docs/v0.1.8-spec.md sections 4-5). Served as /newtab-themes.css and
+   linked last by newtab.html only, so no other page loads it.
+   Motion rules (D12 rev.): @keyframes may only animate transform
+   (incl. translate/rotate/scale) and opacity; every loop stops under
+   prefers-reduced-motion, :root[data-motion=off] and the idle pause.
+   Contract commit: the v0.1.7 new-tab rules moved here unchanged from
+   crates/theme/src/structural.css.
+   ------------------------------------------------------------------ */
+
+/* The new-tab HUD layer exists only for Sci-Fi and Cottage. */
+.ntp-frame { display: none; }
+
+[data-theme=glass] .ntp-mark { filter: drop-shadow(0 6px 14px color-mix(in srgb, #28406e 22%, transparent)); }
+
+[data-theme=kawaii] .site .tile { box-shadow: 0 4px 10px color-mix(in srgb, var(--brand-teal) 14%, transparent); }
+
+[data-theme=scifi] .site .tile {
+  border-radius: 0;
+  clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+  border-color: var(--border-strong);
+}
+[data-theme=scifi] .site .badge { font-family: var(--mono); }
+
+/* New tab HUD: inset frame brackets, a slow scanner sweep and a pulsing mark. */
+[data-theme=scifi] .ntp-frame {
+  --a: color-mix(in srgb, var(--brand-teal) 70%, transparent);
+  display: block;
+  position: fixed;
+  inset: 14px;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    linear-gradient(var(--a), var(--a)) top left / 18px 2px no-repeat,
+    linear-gradient(var(--a), var(--a)) top left / 2px 18px no-repeat,
+    linear-gradient(var(--a), var(--a)) top right / 18px 2px no-repeat,
+    linear-gradient(var(--a), var(--a)) top right / 2px 18px no-repeat,
+    linear-gradient(var(--a), var(--a)) bottom left / 18px 2px no-repeat,
+    linear-gradient(var(--a), var(--a)) bottom left / 2px 18px no-repeat,
+    linear-gradient(var(--a), var(--a)) bottom right / 18px 2px no-repeat,
+    linear-gradient(var(--a), var(--a)) bottom right / 2px 18px no-repeat,
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--brand-teal) 60%, transparent) 0 2px, transparent 2px 6px) right 22px bottom 10px / 120px 6px no-repeat;
+}
+[data-theme=scifi] .ntp-frame::before {
+  content: "MANUL // LINK STABLE";
+  position: absolute;
+  left: 26px;
+  top: 6px;
+  font: 10.5px var(--mono);
+  letter-spacing: .12em;
+  color: var(--ink-muted);
+}
+[data-theme=scifi] .ntp-frame::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -30%;
+  height: 30%;
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--brand-teal) 7%, transparent) 70%, color-mix(in srgb, var(--brand-teal) 18%, transparent) 98%, transparent);
+  animation: manul-scan 7s linear infinite;
+}
+[data-theme=scifi] .ntp-mark { filter: drop-shadow(0 0 10px color-mix(in srgb, var(--brand-teal) 35%, transparent)); animation: manul-pulse 2.6s ease-in-out infinite; }
+[data-theme=scifi] .ntp > :not(.ntp-frame) { position: relative; }
+@keyframes manul-scan { to { transform: translateY(433%); } }
+@keyframes manul-pulse { 50% { opacity: .6; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-theme=scifi] .ntp-frame::after { display: none; animation: none; }
+  [data-theme=scifi] .ntp-mark { animation: none; }
+}
+
+[data-theme=cottage] .ntp-frame {
+  display: block;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 48px;
+  pointer-events: none;
+  image-rendering: pixelated;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='24' shape-rendering='crispEdges'%3E%3Crect y='16' width='96' height='8' fill='%23b9c79f'/%3E%3Crect y='14' width='96' height='2' fill='%23a3b585'/%3E%3Cg fill='%238a9a72'%3E%3Crect x='6' y='10' width='2' height='4'/%3E%3Crect x='4' y='12' width='2' height='2'/%3E%3Crect x='8' y='12' width='2' height='2'/%3E%3Crect x='50' y='10' width='2' height='4'/%3E%3Crect x='52' y='8' width='2' height='2'/%3E%3Crect x='78' y='12' width='2' height='2'/%3E%3Crect x='80' y='10' width='2' height='4'/%3E%3C/g%3E%3Crect x='28' y='6' width='2' height='8' fill='%238a9a72'/%3E%3Crect x='26' y='4' width='6' height='2' fill='%23c0603c'/%3E%3Crect x='28' y='2' width='2' height='2' fill='%23f1c18e'/%3E%3Crect x='64' y='8' width='8' height='4' fill='%23c0603c'/%3E%3Crect x='66' y='8' width='2' height='2' fill='%23fbf6e9'/%3E%3Crect x='66' y='12' width='4' height='2' fill='%23f3e9d2'/%3E%3C/svg%3E") 0 100% / 192px 48px repeat-x;
+}
+
+/* New tab: the teal desktop with left-aligned icons (D13). */
+[data-theme=retro] body[data-page=newtab] { background: #008080; min-height: 100vh; }
+[data-theme=retro] .ntp { align-items: flex-start; padding: 26px 24px 40px; }
+[data-theme=retro] .ntp-mark { align-self: center; height: 72px; width: auto; }
+[data-theme=retro] .sites-view { width: 100%; }
+[data-theme=retro] .sites-page { justify-content: flex-start; gap: 6px 8px; }
+[data-theme=retro] .site { width: 76px; color: #fff; }
+[data-theme=retro] .site .nm { padding: 0 3px; font-weight: 400; }
+[data-theme=retro] .site .tile { width: 40px; height: 40px; background: var(--bg-window); border: 2px solid; border-color: var(--raise); box-shadow: var(--raised); }
+[data-theme=retro] .site a:is(:hover, :focus-visible) .tile { background: repeating-conic-gradient(var(--menu-row-selected) 0 25%, var(--bg-window) 0 50%) 0 0 / 2px 2px; border-color: var(--raise); }
+[data-theme=retro] .site a:is(:hover, :focus-visible) .nm { background: var(--menu-row-selected); color: var(--on-row-selected); outline: 1px dotted #fff; outline-offset: -1px; }
+[data-theme=retro] .ntp-empty, [data-theme=retro] .dots { color: #fff; }
