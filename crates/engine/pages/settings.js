@@ -11,6 +11,7 @@ const askDownload = byId('askDownload');
 const trustedScriptlets = byId('trustedScriptlets');
 const updateCheck = byId('updateCheck');
 const updateButton = byId('updateLists');
+const themeRadios = [...document.querySelectorAll('input[name="theme"]')];
 const hosts = {
   brave: 'search.brave.com',
   duckduckgo: 'duckduckgo.com',
@@ -158,8 +159,15 @@ function showConfirm() {
   byId('confirmYes').focus();
 }
 
+function showTheme(key) {
+  const radio = themeRadios.find((candidate) => candidate.value === key);
+  if (radio) radio.checked = true;
+}
+
 function render(next) {
   state = next;
+  showTheme(state.theme);
+  if (document.documentElement.dataset.theme !== state.theme) applyTheme(state.theme);
   document.querySelector(`input[name="startup"][value="${state.startup}"]`).checked = true;
   // Keep the Custom row open while its address is still being typed.
   const editingCustom = engine.value === 'custom' &&
@@ -306,6 +314,30 @@ updateButton.addEventListener('click', () => run(async () => {
 }));
 
 // The app pushes a change notice after settings are saved or lists are updated.
+// v0.1.7 Appearance: switch at once, persist, and roll back if Manul refuses.
+let themeQueue = Promise.resolve();
+for (const radio of themeRadios) {
+  radio.addEventListener('change', () => {
+    const key = radio.value;
+    const previous = state?.theme || document.documentElement.dataset.theme || 'manul';
+    applyTheme(key);
+    themeQueue = themeQueue.then(async () => {
+      try {
+        await request('settings.setTheme', { theme: key });
+        if (state) state.theme = key;
+      } catch (error) {
+        applyTheme(previous);
+        showTheme(previous);
+        notify(error.message, true);
+      }
+    });
+  });
+}
+document.addEventListener('manul-theme', ({ detail }) => {
+  showTheme(detail);
+  if (state) state.theme = detail;
+});
+
 listeners.add(load);
 
 // Scroll-spy for the section nav.

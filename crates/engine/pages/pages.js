@@ -8,6 +8,10 @@ let requestNumber = 0;
 const documentId = crypto.randomUUID();
 
 bridge?.addEventListener('message', ({ data }) => {
+  if (typeof data.theme === 'string') {
+    applyTheme(data.theme);
+    return;
+  }
   if (data.changed === document.body.dataset.page) {
     listeners.forEach((refresh) => run(refresh));
     return;
@@ -19,6 +23,17 @@ bridge?.addEventListener('message', ({ data }) => {
   if (data.ok) pending.resolve(data.data);
   else pending.reject(new Error(data.error));
 });
+
+// v0.1.7: switch the page to another theme without a reload. theme.css holds
+// every theme; marks tagged data-theme-mark follow the active one.
+function applyTheme(key) {
+  if (!/^[a-z]+$/.test(key)) return;
+  document.documentElement.dataset.theme = key;
+  document.querySelectorAll('img[data-theme-mark]').forEach((img) => {
+    img.src = '/marks/' + key + '.svg';
+  });
+  document.dispatchEvent(new CustomEvent('manul-theme', { detail: key }));
+}
 
 function request(type, payload, timeoutMs = 60000) {
   return new Promise((resolve, reject) => {
@@ -69,11 +84,10 @@ function host(url) {
 }
 
 function badge(label) {
-  const colors = [
-    ['#34C7B6', 'rgba(52, 199, 182, 0.15)'],
-    ['#7CB7FF', 'rgba(124, 183, 255, 0.15)'],
-    ['#BDA0FF', 'rgba(189, 160, 255, 0.15)'],
-  ];
+  const colors = ['--brand-teal', '--brand-blue', '--brand-lavender'].map((token) => [
+    `var(${token})`,
+    `color-mix(in srgb, var(${token}) 15%, transparent)`,
+  ]);
   const code = label.replace(/^www\./i, '').codePointAt(0) || 0;
   const [color, background] = colors[code % colors.length];
   return { color, background, letter: String.fromCodePoint(code || 63).toUpperCase() };

@@ -11,6 +11,8 @@
 
 /* Page backgrounds are painted on the root so short pages still fill. */
 :root[data-theme] body { background: transparent; }
+/* Full-page wrappers repaint the window color; let the root pattern through. */
+:root[data-theme] :is(.viewport, .bookmarks-main) { background: transparent; }
 :root[data-theme] { background: var(--bg-window); min-height: 100%; }
 
 /* ================================================================ LIQUID GLASS */
