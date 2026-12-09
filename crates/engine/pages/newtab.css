@@ -16,7 +16,7 @@ svg { display: block; }
 .sites-page { flex: 0 0 100%; display: flex; justify-content: center; gap: 8px; }
 .site { position: relative; width: 72px; padding: 6px 0 4px; border-radius: calc(10px * var(--round)); display: flex; flex-direction: column; align-items: center; gap: 7px; color: var(--ink-primary); text-decoration: none; transition: transform 200ms var(--ease-out); }
 .site:active { transform: scale(.96); }
-.site .tile { width: 56px; height: 56px; border-radius: calc(12px * var(--round)); display: grid; place-items: center; background: var(--bg-surface); border: 1px solid var(--border-mid); transition: background 140ms ease, border-color 140ms ease; }
+.site .tile { width: 56px; height: 56px; border-radius: calc(12px * var(--round)); display: grid; place-items: center; background: var(--bg-surface); border: 1px solid var(--border-mid); transition: background-color 140ms ease, border-color 140ms ease; }
 .site a:hover .tile, .site a:focus-visible .tile { background: var(--bg-surface-hover); border-color: var(--border-strong); }
 .site .badge > img.favicon {
   /* Keep intrinsic dimensions when the source is smaller than the slot. */
