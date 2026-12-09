@@ -131,7 +131,7 @@ pub(crate) fn register(
     unsafe {
         core.cast::<ICoreWebView2_13>()?
             .Profile()?
-            .SetPreferredColorScheme(COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK)?;
+            .SetPreferredColorScheme(crate::theme::color_scheme())?;
         controller.add_ZoomFactorChanged(
             &ZoomFactorChangedEventHandler::create(Box::new({
                 let emit = emit.clone();

@@ -1,4 +1,5 @@
 import { Icon, Glyph } from "icons.slint";
+import { Theme } from "theme.slint";
 
 export struct PaletteRow {
     title: string,
@@ -18,15 +19,15 @@ component KeyHint inherits Rectangle {
     in property <string> label;
     width: key-text.preferred-width + 16px;
     height: 22px;
-    border-radius: 5px;
-    background: #1a1821;
+    border-radius: 5px * Theme.round;
+    background: Theme.key-bg;
     border-width: 1px;
-    border-color: #2a2735;
+    border-color: Theme.key-border;
     key-text := Text {
         text: root.label;
         horizontal-alignment: center;
         vertical-alignment: center;
-        color: #aaaaaa;
+        color: Theme.ink-secondary;
         font-size: 11px;
         font-weight: 500;
         letter-spacing: 0.2px;
@@ -40,7 +41,7 @@ component FooterHint inherits HorizontalLayout {
     KeyHint { label: root.key; }
     Text {
         text: root.label;
-        color: #777777;
+        color: Theme.ink-hint;
         font-size: 11.5px;
         vertical-alignment: center;
     }
@@ -52,7 +53,7 @@ export component CommandPalette inherits Window {
     width: 620px;
     height: 96px + result-height;
     background: transparent;
-    default-font-family: "Inter";
+    default-font-family: Theme.font-ui;
 
     in-out property <string> query;
     in property <[PaletteRow]> rows;
@@ -97,18 +98,18 @@ export component CommandPalette inherits Window {
         }
 
         Rectangle {
-            border-radius: 14px;
+            border-radius: Theme.r-popup;
             border-width: 1px;
-            border-color: #262330;
+            border-color: Theme.popup-border;
             clip: true;
-            background: @linear-gradient(180deg, #131119, #0f0d15);
+            background: Theme.popup-fill;
 
             Rectangle {
                 x: 1px;
                 y: 1px;
                 width: parent.width - 2px;
                 height: 51px;
-                background: #121017;
+                background: Theme.bg-surface;
 
                 HorizontalLayout {
                     padding-left: 15px;
@@ -118,14 +119,14 @@ export component CommandPalette inherits Window {
                         y: (parent.height - self.height) / 2;
                         commands: Glyph.search;
                         icon-size: 18px;
-                        ink: #7cb7ff;
+                        ink: Theme.accent-2;
                     }
                     Rectangle {
                         horizontal-stretch: 1;
                         Text {
                             visible: root.query.is-empty;
                             text: "Search tabs, bookmarks, history, or type a command…";
-                            color: #58585b;
+                            color: Theme.ink-dim;
                             font-size: 15px;
                             vertical-alignment: center;
                             overflow: elide;
@@ -133,7 +134,7 @@ export component CommandPalette inherits Window {
                         input := TextInput {
                             text <=> root.query;
                             single-line: true;
-                            color: #f7f7f7;
+                            color: Theme.ink-display;
                             font-size: 15px;
                             vertical-alignment: center;
                             accessible-label: "Search tabs, bookmarks, history, or type a command";
@@ -149,7 +150,7 @@ export component CommandPalette inherits Window {
                         label: "Esc";
                     }
                 }
-                Rectangle { y: parent.height - 1px; height: 1px; background: #19171e; }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border-subtle; }
             }
 
             results := Flickable {
@@ -165,11 +166,11 @@ export component CommandPalette inherits Window {
                     y: 8px + row.top * 1px;
                     width: results.width - (results.content-height > results.height ? 24px : 16px);
                     height: row.index < 0 ? 21px : 47px;
-                    border-radius: 9px;
+                    border-radius: 9px * Theme.round;
                     border-width: 1px;
                     property <bool> highlighted: row.index >= 0 && row.index == root.selected;
-                    border-color: highlighted ? #7cb7ff47 : transparent;
-                    background: highlighted ? #1a1824 : pointer.has-hover && row.index >= 0 ? #17151a : transparent;
+                    border-color: highlighted ? Theme.accent-2.with-alpha(0.278) : transparent;
+                    background: highlighted ? Theme.row-highlight : pointer.has-hover && row.index >= 0 ? Theme.bg-hover : transparent;
 
                     changed highlighted => {
                         if (highlighted) { self.ensure-visible(ScrollBehavior.instant); }
@@ -179,7 +180,7 @@ export component CommandPalette inherits Window {
                         x: 10px;
                         width: parent.width - 20px;
                         text: row.title;
-                        color: #777777;
+                        color: Theme.ink-hint;
                         font-size: 11px;
                         font-weight: 600;
                         letter-spacing: 0.6px;
@@ -194,10 +195,10 @@ export component CommandPalette inherits Window {
                             y: (parent.height - self.height) / 2;
                             width: 26px;
                             height: 26px;
-                            border-radius: 6px;
+                            border-radius: 6px * Theme.round;
                             border-width: row.has-favicon ? 0px : 1px;
-                            border-color: highlighted ? #7cb7ff4d : #19171e;
-                            background: row.has-favicon ? transparent : #100e12;
+                            border-color: highlighted ? Theme.accent-2.with-alpha(0.302) : Theme.border-subtle;
+                            background: row.has-favicon ? transparent : Theme.bg-panel;
                             favicon-image := Image {
                                 x: 5px;
                                 y: 5px;
@@ -211,7 +212,7 @@ export component CommandPalette inherits Window {
                             Text {
                                 opacity: row.has-favicon ? 1 - favicon-image.opacity : 1;
                                 text: row.icon;
-                                color: highlighted ? #7cb7ff : #aaaaaa;
+                                color: highlighted ? Theme.accent-2 : Theme.ink-secondary;
                                 font-size: 11px;
                                 font-weight: 700;
                                 vertical-alignment: center;
@@ -223,14 +224,14 @@ export component CommandPalette inherits Window {
                             alignment: center;
                             Text {
                                 text: row.title;
-                                color: #f7f7f7;
+                                color: Theme.ink-display;
                                 font-size: 13px;
                                 font-weight: 500;
                                 overflow: elide;
                             }
                             Text {
                                 text: row.detail;
-                                color: #777777;
+                                color: Theme.ink-hint;
                                 font-size: 11.5px;
                                 overflow: elide;
                             }
@@ -243,7 +244,7 @@ export component CommandPalette inherits Window {
                                 y: 2px;
                                 height: 18px;
                                 width: min(120px, badge-text.preferred-width + 14px);
-                                border-radius: 5px;
+                                border-radius: 5px * Theme.round;
                                 background: row.badge-color.with-alpha(0.14);
                                 badge-text := Text {
                                     x: 7px;
@@ -273,8 +274,8 @@ export component CommandPalette inherits Window {
                 y: results.y - results.content-y * results.height / results.content-height;
                 width: 6px;
                 height: results.height * results.height / results.content-height;
-                border-radius: 3px;
-                background: #24212b;
+                border-radius: 3px * Theme.round;
+                background: Theme.border-mid;
             }
 
             Rectangle {
@@ -282,8 +283,8 @@ export component CommandPalette inherits Window {
                 y: 52px + root.result-height;
                 width: parent.width - 2px;
                 height: 43px;
-                background: #0d0b12;
-                Rectangle { height: 1px; background: #19171e; }
+                background: Theme.bg-sunken;
+                Rectangle { height: 1px; background: Theme.border-subtle; }
                 HorizontalLayout {
                     padding-left: 15px;
                     padding-right: 15px;

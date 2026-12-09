@@ -34,6 +34,7 @@ mod internal;
 mod memory;
 mod pip;
 mod site;
+pub mod theme;
 mod userscripts;
 mod zapper;
 
@@ -718,7 +719,7 @@ impl Engine {
         let mut context = self.context.try_borrow_mut().map_err(engine_error)?;
         let mut builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_bounds(bounds.into())
-            .with_background_color((0x0d, 0x0c, 0x0e, 0xff))
+            .with_background_color(theme::background())
             .with_devtools(cfg!(debug_assertions))
             .with_focused(false)
             .with_additional_browser_args(browser_arguments())
@@ -1221,6 +1222,21 @@ impl TabView {
 
     pub fn stop(&self) -> Result<()> {
         unsafe { self.core.Stop() }.map_err(engine_error)
+    }
+
+    /// v0.1.7: re-apply the active theme's color scheme and background to a
+    /// live tab (`manul://` pages restyle themselves on the theme notice).
+    pub fn apply_theme(&self) -> Result<()> {
+        unsafe {
+            self.core
+                .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_13>()
+                .and_then(|core| core.Profile())
+                .and_then(|profile| profile.SetPreferredColorScheme(theme::color_scheme()))
+        }
+        .map_err(engine_error)?;
+        self.view
+            .set_background_color(theme::background())
+            .map_err(engine_error)
     }
 
     pub fn set_bounds(&self, bounds: Bounds) -> Result<()> {

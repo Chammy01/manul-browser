@@ -1,4 +1,4 @@
-﻿@font-face { font-family: Inter; src: url('/Inter-Regular.ttf'); font-weight: 400; font-display: swap; }
+@font-face { font-family: Inter; src: url('/Inter-Regular.ttf'); font-weight: 400; font-display: swap; }
 @font-face { font-family: Inter; src: url('/Inter-Medium.ttf'); font-weight: 500; font-display: swap; }
 @font-face { font-family: Inter; src: url('/Inter-SemiBold.ttf'); font-weight: 600; font-display: swap; }
 @font-face { font-family: Inter; src: url('/Inter-Bold.ttf'); font-weight: 700; font-display: swap; }
@@ -49,10 +49,10 @@ a.bm-title:hover { color: var(--brand-blue); }
   max-width: calc(100vw - 32px);
   width: max-content;
   padding: 8px 14px;
-  border-radius: 9px;
-  background: var(--popup-top, #131119);
-  border: 1px solid var(--popup-border, #262330);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .4);
+  border-radius: calc(9px * var(--round));
+  background: var(--popup-top);
+  border: 1px solid var(--popup-border);
+  box-shadow: 0 18px 40px color-mix(in srgb, var(--shadow-base) 55%, transparent), 0 2px 6px color-mix(in srgb, var(--shadow-base) 40%, transparent);
   color: var(--ink-primary);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
@@ -67,8 +67,8 @@ a.bm-title:hover { color: var(--brand-blue); }
 }
 
 .toast.visible { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
-.toast svg { color: var(--brand-teal, #34c7b6); flex-shrink: 0; }
-.toast.error svg { color: var(--danger, #ff9494); }
+.toast svg { color: var(--brand-teal); flex-shrink: 0; }
+.toast.error svg { color: var(--danger); }
 .toast .toast-alert, .toast.error .toast-check { display: none; }
 .toast.error .toast-alert { display: inline; }
 

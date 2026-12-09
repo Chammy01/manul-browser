@@ -2,19 +2,20 @@
 // CONTRACT: the root properties and callbacks are frozen.
 
 import { Icon, Glyph } from "icons.slint";
+import { Theme } from "theme.slint";
 
 component MenuItem inherits Rectangle {
     in property <string> label;
     in property <string> shortcut;
     in property <string> glyph;
     in property <bool> selected;
-    in property <color> glyph-ink: #828286;
+    in property <color> glyph-ink: Theme.ink-muted;
     callback clicked();
     callback hovered();
 
     height: 32px;
-    border-radius: 7px;
-    background: root.selected ? #1b1822 : transparent;
+    border-radius: 7px * Theme.round;
+    background: root.selected ? Theme.row-selected : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -28,7 +29,7 @@ component MenuItem inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 icon-size: 15px;
                 commands: root.glyph;
-                ink: root.selected && root.glyph-ink == #828286 ? #aaaaaa : root.glyph-ink;
+                ink: root.selected && root.glyph-ink == Theme.ink-muted ? Theme.on-row-selected : root.glyph-ink;
             }
         }
         Text {
@@ -36,14 +37,14 @@ component MenuItem inherits Rectangle {
             min-width: 0px;
             horizontal-stretch: 1;
             font-size: 13px;
-            color: root.selected ? #f7f7f7 : #dddddd;
+            color: root.selected ? Theme.on-row-selected : Theme.ink-primary;
             vertical-alignment: center;
             overflow: elide;
         }
         if root.shortcut != "": Text {
             text: root.shortcut;
             font-size: 11.5px;
-            color: #828286;
+            color: Theme.ink-muted;
             vertical-alignment: center;
         }
     }
@@ -65,7 +66,7 @@ component MenuDivider inherits Rectangle {
         y: 5px;
         width: parent.width - 8px;
         height: 1px;
-        background: #24212b;
+        background: Theme.border-mid;
     }
 }
 
@@ -75,8 +76,8 @@ component ZoomButton inherits Rectangle {
     callback clicked();
     width: 28px;
     height: 26px;
-    border-radius: 6px;
-    background: pointer.has-hover ? #1b1822 : transparent;
+    border-radius: 6px * Theme.round;
+    background: pointer.has-hover ? Theme.control-hover : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -85,7 +86,7 @@ component ZoomButton inherits Rectangle {
         y: (parent.height - self.height) / 2;
         icon-size: 13px;
         commands: root.glyph;
-        ink: pointer.has-hover ? #f7f7f7 : #aaaaaa;
+        ink: pointer.has-hover ? Theme.ink-display : Theme.ink-secondary;
     }
     pointer := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -99,7 +100,7 @@ export component MainMenu inherits Window {
     width: 272px;
     height: root.update-label != "" ? 528px : 485px;
     background: transparent;
-    default-font-family: "Inter";
+    default-font-family: Theme.font-ui;
     in property <bool> private-window;
     /// Active tab zoom in percent (100 = default).
     in property <int> zoom-percent: 100;
@@ -182,10 +183,10 @@ export component MainMenu inherits Window {
         }
 
         Rectangle {
-            border-radius: 14px;
+            border-radius: Theme.r-popup;
             border-width: 1px;
-            border-color: #262330;
-            background: @linear-gradient(180deg, #131119, #0f0d15);
+            border-color: Theme.popup-border;
+            background: Theme.popup-fill;
 
             VerticalLayout {
                 padding: 6px;
@@ -204,7 +205,7 @@ export component MainMenu inherits Window {
                     label: "New private window";
                     shortcut: "Ctrl+Shift+N";
                     glyph: Glyph.private-mask;
-                    glyph-ink: #bda0ff;
+                    glyph-ink: Theme.accent-private;
                     selected: root.selected == 1;
                     hovered => { root.selected = 1; }
                     clicked => { root.activate(1); }
@@ -251,8 +252,8 @@ export component MainMenu inherits Window {
                 MenuDivider { }
                 Rectangle {
                     height: 34px;
-                    border-radius: 7px;
-                    background: root.selected == 7 ? #1b1822 : transparent;
+                    border-radius: 7px * Theme.round;
+                    background: root.selected == 7 ? Theme.row-selected : transparent;
                     accessible-role: spinbox;
                     accessible-label: "Zoom";
                     accessible-value: root.zoom-percent + "%";
@@ -268,14 +269,14 @@ export component MainMenu inherits Window {
                                 y: (parent.height - self.height) / 2;
                                 icon-size: 15px;
                                 commands: Glyph.zoom;
-                                ink: root.selected == 7 ? #aaaaaa : #828286;
+                                ink: root.selected == 7 ? Theme.on-row-selected : Theme.ink-muted;
                             }
                         }
                         Text {
                             text: "Zoom";
                             horizontal-stretch: 1;
                             font-size: 13px;
-                            color: root.selected == 7 ? #f7f7f7 : #dddddd;
+                            color: root.selected == 7 ? Theme.on-row-selected : Theme.ink-primary;
                             vertical-alignment: center;
                         }
                         HorizontalLayout {
@@ -292,7 +293,7 @@ export component MainMenu inherits Window {
                                 Text {
                                     text: root.zoom-percent + "%";
                                     font-size: 12.5px;
-                                    color: #f7f7f7;
+                                    color: Theme.ink-display;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
@@ -353,7 +354,7 @@ export component MainMenu inherits Window {
                 if root.update-label != "": MenuItem {
                     label: root.update-label;
                     glyph: Glyph.download;
-                    glyph-ink: #34c7b6;
+                    glyph-ink: Theme.accent;
                     selected: root.selected == 13;
                     hovered => { root.selected = 13; }
                     clicked => { root.activate(13); }

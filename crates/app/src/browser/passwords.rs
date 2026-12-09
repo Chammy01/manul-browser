@@ -328,6 +328,7 @@ impl Browser {
         let accounts = self.store.credentials_for(&origin)?;
         let serial = self.new_popup()?;
         let popup = PasswordFillPopup::new()?;
+        manul_ui::themed(&popup);
         let height = 112 + 46 * accounts.len().min(5) as u32;
         popup
             .window()
@@ -420,6 +421,7 @@ impl Browser {
                 }
                 let serial = self.new_popup()?;
                 let popup = PasswordSavePrompt::new()?;
+                manul_ui::themed(&popup);
                 popup.set_site(origin.clone().into());
                 popup.set_update(existing.is_some());
                 popup.set_username(username.into());

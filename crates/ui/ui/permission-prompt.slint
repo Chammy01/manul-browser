@@ -1,4 +1,5 @@
 import { PanelButton } from "shields-panel.slint";
+import { Theme } from "theme.slint";
 
 export component PermissionPrompt inherits Window {
     title: "Manul Site Permission";
@@ -6,7 +7,7 @@ export component PermissionPrompt inherits Window {
     width: 348px;
     height: 135px;
     background: transparent;
-    default-font-family: "Inter";
+    default-font-family: Theme.font-ui;
     in property <string> message;
     callback answer(bool);
     callback dismiss();
@@ -23,16 +24,16 @@ export component PermissionPrompt inherits Window {
             return reject;
         }
         Rectangle {
-            border-radius: 14px;
+            border-radius: Theme.r-popup;
             border-width: 1px;
-            border-color: #262330;
-            background: @linear-gradient(180deg, #131119, #0f0d15);
+            border-color: Theme.popup-border;
+            background: Theme.popup-fill;
             VerticalLayout {
                 padding: 16px;
                 spacing: 10px;
                 Text {
                     text: root.message;
-                    color: #f7f7f7;
+                    color: Theme.ink-display;
                     font-size: 15px;
                     font-weight: 600;
                     wrap: word-wrap;

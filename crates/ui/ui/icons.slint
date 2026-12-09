@@ -1,3 +1,4 @@
+import { Theme } from "theme.slint";
 export global Glyph {
     out property <string> close: "M6 6L18 18M18 6L6 18";
     out property <string> crosshair: "M12 2V6M12 18V22M2 12H6M18 12H22M19 12A7 7 0 1 1 5 12A7 7 0 1 1 19 12Z";
@@ -35,7 +36,7 @@ export global Glyph {
 }
 
 export component Icon inherits Path {
-    in property <color> ink: #dddddd;
+    in property <color> ink: Theme.ink-primary;
     in property <length> icon-size: 15px;
     width: root.icon-size;
     height: root.icon-size;
@@ -53,9 +54,9 @@ export component IconButton inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
     in property <length> icon-size: 15px;
-    in property <color> ink: #dddddd;
-    in property <brush> hover-background: #17151a;
-    in property <color> hover-ink: #f7f7f7;
+    in property <color> ink: Theme.ink-primary;
+    in property <brush> hover-background: Theme.bg-hover;
+    in property <color> hover-ink: Theme.ink-display;
     in property <bool> filled;
     callback clicked;
     callback right-clicked;
@@ -63,7 +64,7 @@ export component IconButton inherits Rectangle {
 
     width: 32px;
     height: 32px;
-    border-radius: 6px;
+    border-radius: 6px * Theme.round;
     background: pointer.has-hover ? root.hover-background : transparent;
     accessible-role: button;
     accessible-label: root.label;
@@ -75,7 +76,7 @@ export component IconButton inherits Rectangle {
         y: (parent.height - self.height) / 2;
         commands: root.glyph;
         icon-size: root.icon-size;
-        ink: !root.enabled ? #46444c : pointer.has-hover ? root.hover-ink : root.ink;
+        ink: !root.enabled ? Theme.ink-disabled : pointer.has-hover ? root.hover-ink : root.ink;
         fill: root.filled ? self.ink : transparent;
     }
 

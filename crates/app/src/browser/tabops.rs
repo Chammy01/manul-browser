@@ -389,6 +389,7 @@ impl Browser {
             old.hide()?;
         }
         let popup = TabMenu::new()?;
+        manul_ui::themed(&popup);
         popup.set_private_window(self.kind.is_private());
         popup.set_pinned(tab.record.pinned);
         popup.set_grouped(tab.record.group_id.is_some());

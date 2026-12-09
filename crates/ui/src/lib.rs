@@ -8,20 +8,24 @@ use slint::{Color, ComponentHandle, Model, ModelExt, ModelRc, VecModel};
 mod generated {
     slint::include_modules!();
 }
+mod theme;
 
 pub use generated::{
     AccountRow, AppWindow, ChromeStrip, CommandPalette, ContainerMenuRow, DownloadsPopover,
     FindState, GroupData, MainMenu, Motion, NewTabMenu, PaletteRow, PasswordFillPopup,
     PasswordSavePrompt, PermissionPrompt, PermissionRow, RecoveryState, ShieldsPanel, TabData,
-    TabHoverCard, TabMenu,
+    TabHoverCard, TabMenu, Theme,
 };
 use generated::{ChromeData, StripItem};
+pub use manul_theme::{self, ThemeId};
 pub use slint;
+pub use theme::{apply as apply_theme, current_theme, set_theme, themed};
 
 /// Create the browser window with its Rust-side helpers installed.
 /// Always use this instead of `AppWindow::new()`, which leaves the tab strip empty.
 pub fn create_window() -> Result<AppWindow, slint::PlatformError> {
     let window = AppWindow::new()?;
+    themed(&window);
     let chrome = window.global::<ChromeData>();
     chrome.on_strip_items(strip_items);
     chrome.on_active_tab_id(|tabs| tabs.iter().find(|tab| tab.active).map_or(-1, |tab| tab.id));

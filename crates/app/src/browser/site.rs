@@ -534,6 +534,7 @@ impl Browser {
         };
         if self.site.prompt.is_none() {
             let prompt = PermissionPrompt::new()?;
+            manul_ui::themed(&prompt);
             let dispatch = self.dispatch.clone();
             let current = self.site.visible_request.clone();
             prompt.on_answer(move |allow| {

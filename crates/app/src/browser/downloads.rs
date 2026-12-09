@@ -556,6 +556,7 @@ impl Browser {
         };
         if self.downloads.popup.is_none() {
             let popup = DownloadsPopover::new()?;
+            manul_ui::themed(&popup);
             let dispatch = self.dispatch.clone();
             popup.on_all(move || dispatch.send(Action::Downloads(DownloadsAction::All)));
             let dispatch = self.dispatch.clone();

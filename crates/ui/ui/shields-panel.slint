@@ -1,3 +1,4 @@
+import { Theme } from "theme.slint";
 export struct PermissionRow {
     key: string,
     label: string,
@@ -9,16 +10,16 @@ export component PanelButton inherits Rectangle {
     callback clicked();
     width: max(28px, caption.preferred-width + 16px);
     height: 25px;
-    border-radius: 6px;
+    border-radius: 6px * Theme.round;
     border-width: 1px;
-    border-color: hit.has-hover ? #7cb7ff80 : #7cb7ff40;
-    background: hit.has-hover ? #7cb7ff1a : transparent;
+    border-color: hit.has-hover ? Theme.accent-2.with-alpha(0.502) : Theme.accent-2.with-alpha(0.251);
+    background: hit.has-hover ? Theme.accent-2.with-alpha(0.102) : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
     caption := Text {
         text: root.label;
-        color: #7cb7ff;
+        color: Theme.accent-2;
         font-size: 11.5px;
         font-weight: 500;
         horizontal-alignment: center;
@@ -35,12 +36,12 @@ component ShieldToggle inherits Rectangle {
     in property <bool> enabled: true;
     in property <string> label;
     in property <bool> large;
-    in property <color> accent: #34c7b6;
+    in property <color> accent: Theme.accent;
     callback clicked();
     width: large ? 50px : 36px;
     height: large ? 28px : 20px;
     border-radius: self.height / 2;
-    background: checked ? root.accent : #29262c;
+    background: checked ? root.accent : Theme.toggle-off;
     opacity: enabled || !large ? 1 : 0.45;
     accessible-role: checkbox;
     accessible-label: label;
@@ -68,10 +69,10 @@ component ShieldStat inherits Rectangle {
     in property <color> ink;
     horizontal-stretch: 1;
     min-width: 0px;
-    border-radius: 10px;
+    border-radius: 10px * Theme.round;
     border-width: 1px;
-    border-color: #19171e;
-    background: #100e12;
+    border-color: Theme.border-subtle;
+    background: Theme.bg-panel;
     VerticalLayout {
         padding: 10px;
         spacing: 3px;
@@ -85,7 +86,7 @@ component ShieldStat inherits Rectangle {
         Text {
             text: root.label;
             font-size: 11px;
-            color: #777777;
+            color: Theme.ink-hint;
             wrap: word-wrap;
         }
     }
@@ -96,13 +97,13 @@ component ShieldSetting inherits Rectangle {
     in property <bool> enabled;
     in property <bool> checked;
     in property <string> hint;
-    in property <color> accent: #34c7b6;
+    in property <color> accent: Theme.accent;
     callback clicked();
     height: 40px;
-    border-radius: 9px;
+    border-radius: 9px * Theme.round;
     border-width: 1px;
-    border-color: hover.has-hover && root.enabled ? #24212b : #19171e;
-    background: hover.has-hover && root.enabled ? #141217 : #100e12;
+    border-color: hover.has-hover && root.enabled ? Theme.border-mid : Theme.border-subtle;
+    background: hover.has-hover && root.enabled ? Theme.bg-panel-hover : Theme.bg-panel;
     opacity: enabled ? 1 : 0.45;
     hover := TouchArea { enabled: root.enabled; }
     HorizontalLayout {
@@ -114,14 +115,14 @@ component ShieldSetting inherits Rectangle {
             spacing: 2px;
             Text {
                 text: root.label;
-                color: #dddddd;
+                color: Theme.ink-primary;
                 font-size: 12.5px;
                 font-weight: 500;
                 vertical-alignment: center;
             }
             if root.hint != "": Text {
                 text: root.hint;
-                color: #aaaaaa;
+                color: Theme.ink-secondary;
                 font-size: 10.5px;
             }
         }
@@ -143,7 +144,7 @@ export component ShieldsPanel inherits Window {
     height: 512px + (has-site ? 123px + permissions.length * 32px : 0px);
     out property <length> panel-width: self.width;
     background: transparent;
-    default-font-family: "Inter";
+    default-font-family: Theme.font-ui;
     forward-focus: keys;
     init => { keys.focus(); }
 
@@ -166,7 +167,7 @@ export component ShieldsPanel inherits Window {
     in property <bool> private-window;
     in property <bool> fingerprint-protection;
     in property <bool> keep-cookies;
-    private property <color> accent: root.private-window ? #bda0ff : #34c7b6;
+    private property <color> accent: root.private-window ? Theme.accent-private : Theme.accent;
     in property <[PermissionRow]> permissions;
     callback adjust-zoom(int);
     callback toggle-dark();
@@ -187,10 +188,10 @@ export component ShieldsPanel inherits Window {
             return reject;
         }
         Rectangle {
-            border-radius: 14px;
+            border-radius: Theme.r-popup;
             border-width: 1px;
-            border-color: #262330;
-            background: @linear-gradient(180deg, #131119, #0f0d15);
+            border-color: Theme.popup-border;
+            background: Theme.popup-fill;
 
             VerticalLayout {
                 padding: 16px;
@@ -205,7 +206,7 @@ export component ShieldsPanel inherits Window {
                                 text: root.host;
                                 font-size: 15px;
                                 font-weight: 600;
-                                color: #f7f7f7;
+                                color: Theme.ink-display;
                                 overflow: elide;
                             }
                             Text {
@@ -213,7 +214,7 @@ export component ShieldsPanel inherits Window {
                                     root.shields-up ? "Shields are UP for this site" : "Shields are DOWN for this site";
                                 font-size: 12px;
                                 font-weight: 500;
-                                color: root.has-site && root.shields-up ? root.accent : #777777;
+                                color: root.has-site && root.shields-up ? root.accent : Theme.ink-hint;
                             }
                         }
                         ShieldToggle {
@@ -226,15 +227,15 @@ export component ShieldsPanel inherits Window {
                             clicked => { root.toggle-site(); }
                         }
                     }
-                    Rectangle { height: 1px; background: #19171e; }
+                    Rectangle { height: 1px; background: Theme.border-subtle; }
                 }
 
                 HorizontalLayout {
                     spacing: 8px;
                     height: 74px;
-                    ShieldStat { label: "Ads & trackers blocked"; count: root.blocked-count; ink: #34c7b6; }
-                    ShieldStat { label: "HTTPS upgrades"; count: root.upgrade-count; ink: #7cb7ff; }
-                    ShieldStat { label: "Tracking params removed"; count: root.stripped-count; ink: #bda0ff; }
+                    ShieldStat { label: "Ads & trackers blocked"; count: root.blocked-count; ink: Theme.accent; }
+                    ShieldStat { label: "HTTPS upgrades"; count: root.upgrade-count; ink: Theme.accent-2; }
+                    ShieldStat { label: "Tracking params removed"; count: root.stripped-count; ink: Theme.accent-private; }
                 }
 
                 VerticalLayout {
@@ -286,14 +287,14 @@ export component ShieldsPanel inherits Window {
 
                 if root.has-site: VerticalLayout {
                     spacing: 6px;
-                    Rectangle { height: 1px; background: #19171e; }
-                    Text { text: "Site settings"; font-size: 12px; font-weight: 600; color: #f7f7f7; }
+                    Rectangle { height: 1px; background: Theme.border-subtle; }
+                    Text { text: "Site settings"; font-size: 12px; font-weight: 600; color: Theme.ink-display; }
                     HorizontalLayout {
                         spacing: 6px;
                         height: 25px;
                         Text {
                             text: "Zoom";
-                            color: #dddddd;
+                            color: Theme.ink-primary;
                             font-size: 12.5px;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
@@ -314,7 +315,7 @@ export component ShieldsPanel inherits Window {
                         height: 26px;
                         Text {
                             text: permission.label;
-                            color: #dddddd;
+                            color: Theme.ink-primary;
                             font-size: 11.5px;
                             overflow: elide;
                             vertical-alignment: center;
@@ -322,7 +323,7 @@ export component ShieldsPanel inherits Window {
                         }
                         Text {
                             text: permission.allow ? "Allowed" : "Blocked";
-                            color: permission.allow ? #34c7b6 : #ffa2a8;
+                            color: permission.allow ? Theme.accent : Theme.danger-soft;
                             font-size: 11px;
                             vertical-alignment: center;
                         }
@@ -332,7 +333,7 @@ export component ShieldsPanel inherits Window {
 
                 VerticalLayout {
                     spacing: 12px;
-                    Rectangle { height: 1px; background: #19171e; }
+                    Rectangle { height: 1px; background: Theme.border-subtle; }
                     HorizontalLayout {
                         spacing: 10px;
                         VerticalLayout {
@@ -340,19 +341,19 @@ export component ShieldsPanel inherits Window {
                             Text {
                                 text: root.update-failed ? "Filter list update failed" : root.list-age;
                                 font-size: 11.5px;
-                                color: root.update-failed ? #ffa2a8 : #777777;
+                                color: root.update-failed ? Theme.danger-soft : Theme.ink-hint;
                                 overflow: elide;
                             }
-                            Text { text: root.rule-count; font-size: 11px; color: #777777; }
+                            Text { text: root.rule-count; font-size: 11px; color: Theme.ink-hint; }
                         }
                         Rectangle {
                             width: 82px;
                             height: 25px;
                             y: (parent.height - self.height) / 2;
-                            border-radius: 6px;
+                            border-radius: 6px * Theme.round;
                             border-width: 1px;
-                            border-color: update.has-hover ? #7cb7ff80 : #7cb7ff40;
-                            background: update.has-hover ? #7cb7ff1a : transparent;
+                            border-color: update.has-hover ? Theme.accent-2.with-alpha(0.502) : Theme.accent-2.with-alpha(0.251);
+                            background: update.has-hover ? Theme.accent-2.with-alpha(0.102) : transparent;
                             opacity: root.updating ? 0.6 : 1;
                             accessible-role: button;
                             accessible-label: update-label.text;
@@ -361,7 +362,7 @@ export component ShieldsPanel inherits Window {
                                 text: root.updating ? "Updating\u{2026}" : "Update now";
                                 font-size: 11.5px;
                                 font-weight: 500;
-                                color: #7cb7ff;
+                                color: Theme.accent-2;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }

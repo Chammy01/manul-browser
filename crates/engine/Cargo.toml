@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+manul-theme.workspace = true
 raw-window-handle = "0.6"
 webview2-com = "0.39.1"
 wry = "0.58.2"

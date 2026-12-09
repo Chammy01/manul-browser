@@ -54,6 +54,23 @@ pub(crate) fn configure<'a>(
         .with_custom_protocol("manul".into(), |_, request| respond(request))
 }
 
+/// HTML pages get `data-theme` stamped on `<html>` so the first paint already
+/// uses the active theme (v0.1.7).
+fn themed(mime: &'static str, body: &'static [u8]) -> Cow<'static, [u8]> {
+    const OPEN: &str = "<html lang=\"en\">";
+    let Ok(text) = std::str::from_utf8(body) else {
+        return Cow::Borrowed(body);
+    };
+    if !mime.starts_with("text/html") || !text.contains(OPEN) {
+        return Cow::Borrowed(body);
+    }
+    let tag = format!(
+        "<html lang=\"en\" data-theme=\"{}\">",
+        crate::theme::active().key()
+    );
+    Cow::Owned(text.replacen(OPEN, &tag, 1).into_bytes())
+}
+
 fn respond(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let uri = request.uri();
     // wry converts the Windows HTTPS mapping back to manul://localhost.
@@ -76,11 +93,11 @@ fn respond(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         |(mime, body)| (StatusCode::OK, mime, body),
     );
     let body = if request.method() == Method::HEAD {
-        &[]
+        Cow::Borrowed(&[][..])
     } else {
-        body
+        themed(mime, body)
     };
-    let mut response = Response::new(Cow::Borrowed(body));
+    let mut response = Response::new(body);
     *response.status_mut() = status;
     let headers = response.headers_mut();
     headers.insert("Content-Type", mime.parse().expect("static MIME type"));
@@ -104,7 +121,19 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     let css = "text/css; charset=utf-8";
     let js = "text/javascript; charset=utf-8";
     let font = "font/ttf";
+    let svg = "image/svg+xml";
+    if let Some(key) = path
+        .strip_prefix("/marks/")
+        .and_then(|name| name.strip_suffix(".svg"))
+    {
+        return manul_theme::ThemeId::from_key(key)
+            .filter(|id| id.key() == key)
+            .map(|id| (svg, id.tokens().mark));
+    }
     Some(match path {
+        "/theme.css" => (css, crate::theme::stylesheet().as_bytes()),
+        "/theme-extras.css" => (css, manul_theme::structural_css().as_bytes()),
+        "/mark.svg" => (svg, crate::theme::active().tokens().mark),
         "/bookmarks" => (html, include_str!("../pages/bookmarks.html").as_bytes()),
         "/history" => (html, include_str!("../pages/history.html").as_bytes()),
         "/downloads" => (html, include_str!("../pages/downloads.html").as_bytes()),
@@ -416,6 +445,46 @@ mod tests {
                     .contains("frame-ancestors 'none'")
             );
         }
+    }
+
+    /// v0.1.7: theme assets, marks and the `data-theme` stamp. The only test
+    /// that changes the process-wide theme.
+    #[test]
+    fn serves_theme_assets_and_stamps_the_active_theme() {
+        let get = |path: &str| {
+            let url = format!("manul://localhost{path}");
+            respond(Request::get(url.as_str()).body(Vec::new()).unwrap())
+        };
+        for path in ["/theme.css", "/theme-extras.css", "/mark.svg"] {
+            assert_eq!(get(path).status(), 200, "{path}");
+        }
+        for id in manul_theme::ThemeId::ALL {
+            let mark = get(&format!("/marks/{}.svg", id.key()));
+            assert_eq!(mark.status(), 200);
+            assert_eq!(mark.body().as_ref(), id.tokens().mark);
+        }
+        for bad in [
+            "/marks/SciFi.svg",
+            "/marks/dark.svg",
+            "/marks/.svg",
+            "/marks/glass",
+        ] {
+            assert_eq!(get(bad).status(), 404, "{bad}");
+        }
+        crate::theme::set(manul_theme::ThemeId::Cottage);
+        let page = get("/settings");
+        let html = std::str::from_utf8(page.body()).unwrap();
+        assert!(html.contains("<html lang=\"en\" data-theme=\"cottage\">"));
+        assert_eq!(
+            get("/mark.svg").body().as_ref(),
+            manul_theme::ThemeId::Cottage.tokens().mark
+        );
+        crate::theme::set(manul_theme::ThemeId::Manul);
+        assert!(
+            std::str::from_utf8(get("/newtab").body())
+                .unwrap()
+                .contains("data-theme=\"manul\"")
+        );
     }
 
     #[test]

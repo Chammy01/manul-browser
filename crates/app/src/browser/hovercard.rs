@@ -133,6 +133,7 @@ impl Browser {
         };
         if self.hovercard.popup.is_none() {
             let popup = TabHoverCard::new()?;
+            manul_ui::themed(&popup);
             let dispatch = self.dispatch.clone();
             popup.window().on_winit_window_event(move |_, event| {
                 use slint::winit_030::{EventResult, winit::event::WindowEvent};

@@ -1,0 +1,232 @@
+
+/* ------------------------------------------------------------------
+   Structural theme rules (docs/v0.1.7-spec.md section 4). Served as
+   /theme-extras.css and linked after each page's own stylesheet.
+   Colors come from /theme.css tokens. Data-URI motifs repeat a theme's
+   `pattern` colors; the crate tests keep them in sync.
+   ------------------------------------------------------------------ */
+
+/* The new-tab HUD layer exists only for Sci-Fi and Cottage. */
+.ntp-frame { display: none; }
+
+/* Page backgrounds are painted on the root so short pages still fill. */
+:root[data-theme] body { background: transparent; }
+:root[data-theme] { background: var(--bg-window); min-height: 100%; }
+
+/* ================================================================ LIQUID GLASS */
+:root[data-theme=glass] {
+  --sheen: linear-gradient(180deg, color-mix(in srgb, #fff 70%, transparent) 0%, color-mix(in srgb, #fff 18%, transparent) 46%, transparent 54%, color-mix(in srgb, #fff 22%, transparent) 100%);
+  --rim: inset 0 1px 0 color-mix(in srgb, #fff 95%, transparent), inset 0 -1px 0 color-mix(in srgb, #fff 35%, transparent);
+  background:
+    radial-gradient(60% 50% at 12% 8%, var(--backdrop-1), transparent 70%),
+    radial-gradient(55% 45% at 88% 18%, var(--backdrop-2), transparent 70%),
+    radial-gradient(60% 50% at 50% 100%, var(--backdrop-3), transparent 70%),
+    var(--backdrop-0);
+  background-attachment: fixed;
+}
+[data-theme=glass] :is(.card, .mem, .tally, .day-card, .settings-card, .private-fact-card, .empty-state, .modal-dialog, .site .tile) {
+  background: var(--sheen), var(--bg-panel);
+  border-color: color-mix(in srgb, #fff 95%, transparent);
+  box-shadow: 0 10px 28px color-mix(in srgb, #28406e 14%, transparent), 0 0 0 .5px var(--border-mid), var(--rim);
+}
+[data-theme=glass] .modal-dialog { background: var(--sheen), var(--popup-top); }
+[data-theme=glass] :is(.btn-accent, .btn-modal--save, .btn-xs--primary) { background-image: var(--sheen); }
+[data-theme=glass] .ntp-mark { filter: drop-shadow(0 6px 14px color-mix(in srgb, #28406e 22%, transparent)); }
+
+/* ================================================================ KAWAII */
+:root[data-theme=kawaii] {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cg fill='%23f9d3df'%3E%3Cpath d='M22 14l2.2 6.3 6.3 2.2-6.3 2.2L22 31l-2.2-6.3-6.3-2.2 6.3-2.2z'/%3E%3Cpath d='M118 96c-2.6-3.6-8.3-2.3-8.3 2 0 3.4 4.3 6 8.3 9.2 4-3.2 8.3-5.8 8.3-9.2 0-4.3-5.7-5.6-8.3-2z'/%3E%3Ccircle cx='70' cy='60' r='2'/%3E%3Ccircle cx='140' cy='30' r='1.6'/%3E%3Ccircle cx='40' cy='130' r='1.6'/%3E%3C/g%3E%3Cg fill='%23ead9ff'%3E%3Cpath d='M128 136l1.6 4.4 4.4 1.6-4.4 1.6-1.6 4.4-1.6-4.4-4.4-1.6 4.4-1.6z'/%3E%3Cpath d='M66 112a7 7 0 0 1 13-3 5.5 5.5 0 0 1 6 9H64a5 5 0 0 1 2-6z'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 160px 160px,
+    var(--bg-window);
+}
+[data-theme=kawaii] :is(.card, .mem, .tally, .day-card, .settings-card, .private-fact-card, .empty-state, .modal-dialog, .site .tile, .search-box, .input, .select) { border-width: 2px; }
+[data-theme=kawaii] .site .tile { box-shadow: 0 4px 10px color-mix(in srgb, var(--brand-teal) 14%, transparent); }
+
+/* ================================================================ SCI-FI */
+:root[data-theme=scifi] {
+  --chamfer: 10px;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' fill='none' stroke='%2300e5ff' stroke-opacity='.10' stroke-width='1'%3E%3Cpath d='M0 48h60l24 24h60M144 72v48l24 24h72M48 240v-60l24-24v-36M192 0v36l-24 24'/%3E%3Ccircle cx='144' cy='72' r='3'/%3E%3Ccircle cx='72' cy='120' r='3'/%3E%3Ccircle cx='168' cy='60' r='3'/%3E%3C/svg%3E") 0 0 / 240px 240px,
+    linear-gradient(#00e5ff1f 1px, transparent 1px) 0 0 / 120px 120px,
+    linear-gradient(90deg, #00e5ff1f 1px, transparent 1px) 0 0 / 120px 120px,
+    linear-gradient(#00e5ff0f 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, #00e5ff0f 1px, transparent 1px) 0 0 / 24px 24px,
+    var(--bg-window);
+  background-attachment: fixed;
+}
+/* Chamfered cards: the top-left and bottom-right corners are cut; a hairline
+   draws the cut edge. Corner brackets sit inset so none crosses a cut. */
+[data-theme=scifi] :is(.card, .mem, .tally, .day-card, .settings-card, .private-fact-card, .empty-state, .modal-dialog) {
+  position: relative;
+  border-radius: 0;
+  clip-path: polygon(var(--chamfer) 0, 100% 0, 100% calc(100% - var(--chamfer)), calc(100% - var(--chamfer)) 100%, 0 100%, 0 var(--chamfer));
+  background:
+    linear-gradient(135deg, transparent 6.4px, var(--border-strong) 6.4px 7.6px, transparent 7.6px) top left / var(--chamfer) var(--chamfer) no-repeat,
+    linear-gradient(315deg, transparent 6.4px, var(--border-strong) 6.4px 7.6px, transparent 7.6px) bottom right / var(--chamfer) var(--chamfer) no-repeat,
+    var(--bg-panel);
+  border-color: var(--border-mid);
+  box-shadow: none;
+}
+[data-theme=scifi] .modal-dialog {
+  background:
+    linear-gradient(135deg, transparent 6.4px, var(--border-strong) 6.4px 7.6px, transparent 7.6px) top left / var(--chamfer) var(--chamfer) no-repeat,
+    linear-gradient(315deg, transparent 6.4px, var(--border-strong) 6.4px 7.6px, transparent 7.6px) bottom right / var(--chamfer) var(--chamfer) no-repeat,
+    var(--popup-top);
+}
+[data-theme=scifi] :is(.card, .mem, .tally, .day-card, .settings-card, .private-fact-card, .empty-state, .modal-dialog)::after {
+  --a: var(--brand-teal);
+  --arm: 10px;
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    /* top-left (cut): arms start past the chamfer */
+    linear-gradient(var(--a), var(--a)) left 12px top 3px / var(--arm) 2px no-repeat,
+    linear-gradient(var(--a), var(--a)) left 3px top 12px / 2px var(--arm) no-repeat,
+    /* top-right (square) */
+    linear-gradient(var(--a), var(--a)) right 3px top 3px / var(--arm) 2px no-repeat,
+    linear-gradient(var(--a), var(--a)) right 3px top 3px / 2px var(--arm) no-repeat,
+    /* bottom-left (square) */
+    linear-gradient(var(--a), var(--a)) left 3px bottom 3px / var(--arm) 2px no-repeat,
+    linear-gradient(var(--a), var(--a)) left 3px bottom 3px / 2px var(--arm) no-repeat,
+    /* bottom-right (cut) */
+    linear-gradient(var(--a), var(--a)) right 12px bottom 3px / var(--arm) 2px no-repeat,
+    linear-gradient(var(--a), var(--a)) right 3px bottom 12px / 2px var(--arm) no-repeat;
+  opacity: .85;
+  transition: filter 160ms ease;
+}
+[data-theme=scifi] :is(.card, .settings-card, .day-card):hover::after { filter: drop-shadow(0 0 4px var(--brand-teal)); }
+[data-theme=scifi] .site .tile {
+  border-radius: 0;
+  clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+  border-color: var(--border-strong);
+}
+[data-theme=scifi] .site .badge { font-family: var(--mono); }
+[data-theme=scifi] :is(.btn-ghost, .btn-accent, .btn-danger, .btn-modal, .btn-xs, .filter-btn) { font-family: var(--mono); text-transform: uppercase; letter-spacing: .05em; }
+[data-theme=scifi] :is(.btn-accent, .btn-modal--save) { box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand-teal) 35%, transparent), 0 0 12px color-mix(in srgb, var(--brand-teal) 25%, transparent); }
+[data-theme=scifi] :is(.page-heading, .card-title, .modal-title) { letter-spacing: .02em; }
+
+/* New tab HUD: inset frame brackets, a slow scanner sweep and a pulsing mark. */
+[data-theme=scifi] .ntp-frame {
+  --a: color-mix(in srgb, var(--brand-teal) 70%, transparent);
+  display: block;
+  position: fixed;
+  inset: 14px;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    linear-gradient(var(--a), var(--a)) top left / 18px 2px no-repeat,
+    linear-gradient(var(--a), var(--a)) top left / 2px 18px no-repeat,
+    linear-gradient(var(--a), var(--a)) top right / 18px 2px no-repeat,
+    linear-gradient(var(--a), var(--a)) top right / 2px 18px no-repeat,
+    linear-gradient(var(--a), var(--a)) bottom left / 18px 2px no-repeat,
+    linear-gradient(var(--a), var(--a)) bottom left / 2px 18px no-repeat,
+    linear-gradient(var(--a), var(--a)) bottom right / 18px 2px no-repeat,
+    linear-gradient(var(--a), var(--a)) bottom right / 2px 18px no-repeat,
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--brand-teal) 60%, transparent) 0 2px, transparent 2px 6px) right 22px bottom 10px / 120px 6px no-repeat;
+}
+[data-theme=scifi] .ntp-frame::before {
+  content: "MANUL // LINK STABLE";
+  position: absolute;
+  left: 26px;
+  top: 6px;
+  font: 10.5px var(--mono);
+  letter-spacing: .12em;
+  color: var(--ink-muted);
+}
+[data-theme=scifi] .ntp-frame::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -30%;
+  height: 30%;
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--brand-teal) 7%, transparent) 70%, color-mix(in srgb, var(--brand-teal) 18%, transparent) 98%, transparent);
+  animation: manul-scan 7s linear infinite;
+}
+[data-theme=scifi] .ntp-mark { filter: drop-shadow(0 0 10px color-mix(in srgb, var(--brand-teal) 35%, transparent)); animation: manul-pulse 2.6s ease-in-out infinite; }
+[data-theme=scifi] .ntp > :not(.ntp-frame) { position: relative; }
+@keyframes manul-scan { to { transform: translateY(433%); } }
+@keyframes manul-pulse { 50% { opacity: .6; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-theme=scifi] .ntp-frame::after { display: none; animation: none; }
+  [data-theme=scifi] .ntp-mark { animation: none; }
+}
+
+/* ================================================================ COZY COTTAGE */
+:root[data-theme=cottage] {
+  --oak: var(--bevel-dark);
+  --px: 0 -2px 0 0 var(--oak), 0 2px 0 0 var(--oak), -2px 0 0 0 var(--oak), 2px 0 0 0 var(--oak);
+  --px-drop: var(--px), 4px 4px 0 0 color-mix(in srgb, var(--oak) 25%, transparent);
+  background: radial-gradient(#e8dabb 1px, transparent 1.2px) 0 0 / 6px 6px, var(--bg-window);
+}
+[data-theme=cottage] :is(.card, .mem, .tally, .day-card, .settings-card, .private-fact-card, .empty-state, .modal-dialog, .site .tile) {
+  border-color: transparent;
+  box-shadow: var(--px-drop);
+}
+[data-theme=cottage] :is(.btn-ghost, .btn-accent, .btn-modal, .btn-xs, .search-box, .input, .select) { box-shadow: var(--px); border-color: transparent; }
+[data-theme=cottage] :is(.ntp-mark, img.favicon) { image-rendering: pixelated; }
+[data-theme=cottage] .ntp-frame {
+  display: block;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 48px;
+  pointer-events: none;
+  image-rendering: pixelated;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='24' shape-rendering='crispEdges'%3E%3Crect y='16' width='96' height='8' fill='%23b9c79f'/%3E%3Crect y='14' width='96' height='2' fill='%23a3b585'/%3E%3Cg fill='%238a9a72'%3E%3Crect x='6' y='10' width='2' height='4'/%3E%3Crect x='4' y='12' width='2' height='2'/%3E%3Crect x='8' y='12' width='2' height='2'/%3E%3Crect x='50' y='10' width='2' height='4'/%3E%3Crect x='52' y='8' width='2' height='2'/%3E%3Crect x='78' y='12' width='2' height='2'/%3E%3Crect x='80' y='10' width='2' height='4'/%3E%3C/g%3E%3Crect x='28' y='6' width='2' height='8' fill='%238a9a72'/%3E%3Crect x='26' y='4' width='6' height='2' fill='%23c0603c'/%3E%3Crect x='28' y='2' width='2' height='2' fill='%23f1c18e'/%3E%3Crect x='64' y='8' width='8' height='4' fill='%23c0603c'/%3E%3Crect x='66' y='8' width='2' height='2' fill='%23fbf6e9'/%3E%3Crect x='66' y='12' width='4' height='2' fill='%23f3e9d2'/%3E%3C/svg%3E") 0 100% / 192px 48px repeat-x;
+}
+
+/* ================================================================ OLD-SCHOOL */
+:root[data-theme=retro] {
+  --raise: var(--bevel-hi) var(--bevel-dark) var(--bevel-dark) var(--bevel-hi);
+  --sink: var(--bevel-lo) var(--bevel-hi) var(--bevel-hi) var(--bevel-lo);
+  --raised: inset -1px -1px var(--bevel-lo), inset 1px 1px var(--bg-window);
+  font-size: 12px;
+}
+[data-theme=retro] :is(.card, .mem, .tally, .day-card, .settings-card, .private-fact-card, .empty-state) {
+  border: 2px groove var(--bevel-hi);
+  box-shadow: none;
+  background: var(--bg-window);
+}
+[data-theme=retro] .modal-dialog { border: 2px solid; border-color: var(--raise); box-shadow: var(--raised), 2px 2px 0 color-mix(in srgb, var(--shadow-base) 35%, transparent); }
+[data-theme=retro] :is(.btn-ghost, .btn-accent, .btn-danger, .btn-modal, .btn-xs, .filter-btn, .clear-data-btn) {
+  background: var(--bg-window);
+  color: var(--ink-display);
+  border: 2px solid;
+  border-color: var(--raise);
+  box-shadow: var(--raised);
+  font-weight: 400;
+}
+[data-theme=retro] :is(.btn-ghost, .btn-accent, .btn-danger, .btn-modal, .btn-xs, .filter-btn, .clear-data-btn):active { border-color: var(--sink); box-shadow: inset 1px 1px var(--bevel-lo); }
+[data-theme=retro] :is(.btn-accent, .btn-modal--save) { outline: 1px solid var(--ink-display); }
+[data-theme=retro] :is(.btn-danger, .btn-subtle-danger) { color: var(--danger); }
+[data-theme=retro] :is(.search-box, .input, .select, input[type=text], input[type=search], input[type=url], input[type=password], textarea) {
+  background: var(--bg-surface);
+  border: 2px solid;
+  border-color: var(--sink);
+  box-shadow: inset 1px 1px var(--bevel-dark);
+}
+[data-theme=retro] .toggle .t { border: 2px solid; border-color: var(--sink); box-shadow: inset 1px 1px var(--bevel-dark); }
+[data-theme=retro] :focus-visible { outline: 1px dotted var(--ink-display); outline-offset: -4px; }
+[data-theme=retro] ::selection { background: var(--menu-row-selected); color: var(--on-row-selected); }
+[data-theme=retro] img.favicon, [data-theme=retro] .ntp-mark { image-rendering: pixelated; }
+/* Classic scrollbars. */
+[data-theme=retro] ::-webkit-scrollbar { width: 16px; height: 16px; }
+[data-theme=retro] ::-webkit-scrollbar-track { background: repeating-conic-gradient(var(--bevel-hi) 0 25%, var(--bg-window) 0 50%) 0 0 / 2px 2px; }
+[data-theme=retro] ::-webkit-scrollbar-thumb { background: var(--bg-window); border: 2px solid; border-color: var(--bg-window) var(--bevel-dark) var(--bevel-dark) var(--bg-window); box-shadow: inset 1px 1px var(--bevel-hi), inset -1px -1px var(--bevel-lo); border-radius: 0; }
+[data-theme=retro] ::-webkit-scrollbar-thumb:hover { background: var(--bg-window); }
+/* New tab: the teal desktop with left-aligned icons (D13). */
+[data-theme=retro] body[data-page=newtab] { background: #008080; min-height: 100vh; }
+[data-theme=retro] .ntp { align-items: flex-start; padding: 26px 24px 40px; }
+[data-theme=retro] .ntp-mark { align-self: center; height: 72px; width: auto; }
+[data-theme=retro] .sites-view { width: 100%; }
+[data-theme=retro] .sites-page { justify-content: flex-start; gap: 6px 8px; }
+[data-theme=retro] .site { width: 76px; color: #fff; }
+[data-theme=retro] .site .nm { padding: 0 3px; font-weight: 400; }
+[data-theme=retro] .site .tile { width: 40px; height: 40px; background: var(--bg-window); border: 2px solid; border-color: var(--raise); box-shadow: var(--raised); }
+[data-theme=retro] .site a:is(:hover, :focus-visible) .tile { background: repeating-conic-gradient(var(--menu-row-selected) 0 25%, var(--bg-window) 0 50%) 0 0 / 2px 2px; border-color: var(--raise); }
+[data-theme=retro] .site a:is(:hover, :focus-visible) .nm { background: var(--menu-row-selected); color: var(--on-row-selected); outline: 1px dotted #fff; outline-offset: -1px; }
+[data-theme=retro] .ntp-empty, [data-theme=retro] .dots { color: #fff; }

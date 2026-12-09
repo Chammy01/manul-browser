@@ -1,5 +1,6 @@
 import { Icon, Glyph } from "icons.slint";
 import { Motion } from "motion.slint";
+import { Theme } from "theme.slint";
 
 struct TabMenuRow { id: string, label: string, glyph: string, enabled: bool }
 
@@ -9,7 +10,7 @@ export component TabMenu inherits Window {
     width: 236px;
     height: root.pinned ? 251px : root.grouped ? 326px : 294px;
     background: transparent;
-    default-font-family: "Inter";
+    default-font-family: Theme.font-ui;
     in property <bool> private-window;
     in property <bool> pinned;
     in property <bool> muted;
@@ -67,16 +68,16 @@ export component TabMenu inherits Window {
             height: parent.height;
             opacity: root.open ? 1 : 0;
             animate opacity, y { duration: Motion.quick; easing: cubic-bezier(0.16, 1, 0.3, 1); }
-            border-radius: 14px;
+            border-radius: Theme.r-popup;
             border-width: 1px;
-            border-color: #262330;
-            background: @linear-gradient(180deg, #131119, #0f0d15);
+            border-color: Theme.popup-border;
+            background: Theme.popup-fill;
             Rectangle {
                 x: 10px;
                 y: 173px;
                 width: parent.width - 20px;
                 height: 1px;
-                background: #24212b;
+                background: Theme.border-mid;
             }
             // Group rows (index >= 7) get their own hairline, like the M6 menu.
             if root.row-count > 7: Rectangle {
@@ -84,7 +85,7 @@ export component TabMenu inherits Window {
                 y: 248px;
                 width: parent.width - 20px;
                 height: 1px;
-                background: #24212b;
+                background: Theme.border-mid;
             }
             for row[index] in root.rows: Rectangle {
                 x: 8px;
@@ -92,15 +93,15 @@ export component TabMenu inherits Window {
                 visible: index < root.row-count;
                 width: parent.width - 16px;
                 height: 32px;
-                border-radius: 7px;
-                background: root.selected == index ? #1b1822 : transparent;
+                border-radius: 7px * Theme.round;
+                background: root.selected == index ? Theme.row-selected : transparent;
                 opacity: row.enabled ? 1 : 0.45;
                 accessible-role: button;
                 accessible-label: row.label;
                 accessible-enabled: row.enabled;
                 accessible-action-default => { if (row.enabled) { root.activated(row.id); } }
-                Icon { x: 10px; y: 8px; icon-size: 15px; commands: row.glyph; ink: #828286; }
-                Text { x: 35px; height: parent.height; text: row.label; font-size: 13px; color: #dddddd; vertical-alignment: center; }
+                Icon { x: 10px; y: 8px; icon-size: 15px; commands: row.glyph; ink: root.selected == index ? Theme.on-row-selected : Theme.ink-muted; }
+                Text { x: 35px; height: parent.height; text: row.label; font-size: 13px; color: root.selected == index ? Theme.on-row-selected : Theme.ink-primary; vertical-alignment: center; }
                 TouchArea {
                     enabled: row.enabled;
                     mouse-cursor: pointer;

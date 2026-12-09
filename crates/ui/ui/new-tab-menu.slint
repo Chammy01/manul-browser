@@ -1,4 +1,5 @@
 import { Icon, Glyph } from "icons.slint";
+import { Theme } from "theme.slint";
 
 export struct ContainerMenuRow {
     name: string,
@@ -13,8 +14,8 @@ component MenuRow inherits Rectangle {
     callback clicked();
 
     height: 32px;
-    border-radius: 7px;
-    background: pointer.has-hover ? #1b1822 : transparent;
+    border-radius: 7px * Theme.round;
+    background: pointer.has-hover ? Theme.row-selected : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -29,16 +30,16 @@ component MenuRow inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 icon-size: 13px;
                 commands: root.glyph;
-                ink: pointer.has-hover ? #dddddd : #88868f;
+                ink: pointer.has-hover ? Theme.on-row-selected : Theme.ink-icon;
             }
             if root.glyph == "": Rectangle {
                 x: 3px;
                 y: (parent.height - self.height) / 2;
                 width: 8px;
                 height: 8px;
-                border-radius: 4px;
+                border-radius: 4px * Theme.round;
                 border-width: root.dot == transparent ? 1.5px : 0px;
-                border-color: #58585b;
+                border-color: Theme.ink-dim;
                 background: root.dot;
             }
         }
@@ -47,7 +48,7 @@ component MenuRow inherits Rectangle {
             min-width: 0px;
             horizontal-stretch: 1;
             font-size: 12.5px;
-            color: pointer.has-hover ? #f7f7f7 : #dddddd;
+            color: pointer.has-hover ? Theme.on-row-selected : Theme.ink-primary;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -56,7 +57,7 @@ component MenuRow inherits Rectangle {
             font-size: 11px;
             font-weight: 500;
             letter-spacing: 0.1px;
-            color: #58585b;
+            color: Theme.ink-dim;
             vertical-alignment: center;
         }
     }
@@ -73,7 +74,7 @@ component MenuDivider inherits Rectangle {
         y: 4px;
         width: parent.width - 12px;
         height: 1px;
-        background: #19171e;
+        background: Theme.border-subtle;
     }
 }
 
@@ -83,7 +84,7 @@ export component NewTabMenu inherits Window {
     width: 280px;
     height: root.private-window ? 78px : 158px + root.list-height;
     background: transparent;
-    default-font-family: "Inter";
+    default-font-family: Theme.font-ui;
     in property <bool> private-window;
     in property <[ContainerMenuRow]> containers;
     in property <length> list-limit: 340px;
@@ -106,10 +107,10 @@ export component NewTabMenu inherits Window {
             return reject;
         }
         Rectangle {
-            border-radius: 12px;
+            border-radius: max(0px, Theme.r-popup - 2px);
             border-width: 1px;
-            border-color: #262330;
-            background: @linear-gradient(180deg, #131119, #0f0d15);
+            border-color: Theme.popup-border;
+            background: Theme.popup-fill;
             VerticalLayout {
                 padding: 6px;
                 spacing: 2px;
@@ -135,7 +136,7 @@ export component NewTabMenu inherits Window {
                         font-size: 10.5px;
                         font-weight: 600;
                         letter-spacing: 0.5px;
-                        color: #777777;
+                        color: Theme.ink-hint;
                         vertical-alignment: center;
                     }
                 }

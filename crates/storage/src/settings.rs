@@ -6,6 +6,8 @@
 
 use std::{path::PathBuf, time::Duration};
 
+pub use manul_theme::ThemeId;
+
 use crate::{Result, SessionStore};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -101,6 +103,8 @@ pub struct Settings {
     pub trusted_scriptlets: bool,
     /// Ask GitHub (at most once a day) whether a newer release exists.
     pub update_check: bool,
+    /// v0.1.7 appearance; Manul Dark for fresh profiles and upgraders.
+    pub theme: ThemeId,
 }
 
 /// What the last update check found. Kept apart from `Settings`: the user
@@ -124,6 +128,7 @@ impl Default for Settings {
             ask_download: false,
             trusted_scriptlets: true,
             update_check: true,
+            theme: ThemeId::Manul,
         }
     }
 }
@@ -160,6 +165,7 @@ const KEY_DOWNLOAD_DIR: &str = "settings.download_dir";
 const KEY_ASK_DOWNLOAD: &str = "settings.ask_download";
 const KEY_TRUSTED_SCRIPTLETS: &str = "settings.trusted_scriptlets";
 const KEY_UPDATE_CHECK: &str = "settings.update_check";
+const KEY_THEME: &str = "settings.theme";
 const KEY_UPDATE_LAST: &str = "update.last_check";
 const KEY_UPDATE_AVAILABLE: &str = "update.available";
 const KEY_RESTORE_ONCE: &str = "update.restore_once";
@@ -219,6 +225,12 @@ impl SessionStore {
         settings.ask_download = self.pref(KEY_ASK_DOWNLOAD)?.as_deref() == Some("1");
         settings.trusted_scriptlets = self.pref(KEY_TRUSTED_SCRIPTLETS)?.as_deref() != Some("0");
         settings.update_check = self.pref(KEY_UPDATE_CHECK)?.as_deref() != Some("0");
+        // Unknown keys (a newer build's theme, a hand edit) read as the
+        // default without rewriting the stored value.
+        settings.theme = self
+            .pref(KEY_THEME)?
+            .and_then(|key| ThemeId::from_key(&key))
+            .unwrap_or_default();
         Ok(settings)
     }
 
@@ -311,6 +323,7 @@ impl SessionStore {
             KEY_UPDATE_CHECK,
             if settings.update_check { "1" } else { "0" },
         )?;
+        self.set_pref(KEY_THEME, settings.theme.key())?;
         Ok(())
     }
 }
@@ -378,6 +391,7 @@ mod tests {
             ask_download: true,
             trusted_scriptlets: false,
             update_check: false,
+            theme: ThemeId::Retro,
         };
         store.set_settings(&settings).unwrap();
         assert_eq!(store.settings().unwrap(), settings);
@@ -505,6 +519,29 @@ mod tests {
         // Valid fields are kept.
         assert!(settings.ask_download);
         assert_eq!(settings.download_dir, Some(PathBuf::from("D:\\Saved")));
+    }
+
+    #[test]
+    fn theme_defaults_to_manul_and_round_trips_every_theme() {
+        let store = store();
+        assert_eq!(store.settings().unwrap().theme, ThemeId::Manul);
+        for theme in ThemeId::ALL {
+            let settings = Settings {
+                theme,
+                ..Settings::default()
+            };
+            store.set_settings(&settings).unwrap();
+            assert_eq!(store.pref(KEY_THEME).unwrap().as_deref(), Some(theme.key()));
+            assert_eq!(store.settings().unwrap(), settings);
+        }
+    }
+
+    #[test]
+    fn unknown_stored_theme_reads_as_default_without_rewriting() {
+        let store = store();
+        store.set_pref(KEY_THEME, "aurora").unwrap();
+        assert_eq!(store.settings().unwrap().theme, ThemeId::Manul);
+        assert_eq!(store.pref(KEY_THEME).unwrap().as_deref(), Some("aurora"));
     }
 
     #[test]

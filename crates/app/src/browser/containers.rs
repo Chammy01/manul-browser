@@ -80,6 +80,7 @@ impl Browser {
         let state = &mut self.containers_ui;
         if state.popup.is_none() {
             let popup = NewTabMenu::new()?;
+            manul_ui::themed(&popup);
             let dispatch = self.dispatch.clone();
             let choose =
                 move |choice| dispatch.send(Action::Containers(ContainersAction::Choose(choice)));

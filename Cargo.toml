@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app", "crates/ui", "crates/engine", "crates/shields", "crates/storage"]
+members = ["crates/app", "crates/ui", "crates/engine", "crates/shields", "crates/storage", "crates/theme"]
 
 [workspace.package]
 version = "0.1.6"
@@ -13,6 +13,7 @@ manul-ui = { path = "crates/ui" }
 manul-engine = { path = "crates/engine" }
 manul-shields = { path = "crates/shields" }
 manul-storage = { path = "crates/storage" }
+manul-theme = { path = "crates/theme" }
 
 [profile.release]
 lto = "thin"

@@ -1,6 +1,7 @@
 import { Motion } from "motion.slint";
 import { LineEdit } from "std-widgets.slint";
 import { Icon, Glyph } from "icons.slint";
+import { Theme } from "theme.slint";
 
 component DownloadButton inherits Rectangle {
     in property <string> label;
@@ -8,14 +9,14 @@ component DownloadButton inherits Rectangle {
     callback clicked();
     height: 28px;
     min-width: title.preferred-width + 12px;
-    border-radius: 7px;
-    background: area.has-hover ? #1b1822 : transparent;
+    border-radius: 7px * Theme.round;
+    background: area.has-hover ? Theme.control-hover : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
     title := Text {
         text: root.label;
-        color: root.link ? #7cb7ff : #dddddd;
+        color: root.link ? Theme.accent-2 : Theme.ink-primary;
         font-size: 12px;
         vertical-alignment: center;
         horizontal-alignment: center;
@@ -29,7 +30,7 @@ export component DownloadsPopover inherits Window {
     width: 372px;
     height: 88px + root.names.length * 58px + (root.hash-open && root.hash-row >= 0 ? root.hash-height : 0px);
     background: transparent;
-    default-font-family: "Inter";
+    default-font-family: Theme.font-ui;
     in property <bool> private-window;
     in property <bool> open;
     in property <[string]> names;
@@ -58,10 +59,10 @@ export component DownloadsPopover inherits Window {
         }
     }
     Rectangle {
-        border-radius: 14px;
+        border-radius: Theme.r-popup;
         border-width: 1px;
-        border-color: #262330;
-        background: @linear-gradient(180deg, #131119, #0f0d15);
+        border-color: Theme.popup-border;
+        background: Theme.popup-fill;
         VerticalLayout {
             y: root.open ? 0px : 3px;
             opacity: root.open ? 1 : 0;
@@ -73,7 +74,7 @@ export component DownloadsPopover inherits Window {
             alignment: start;
             HorizontalLayout {
                 height: 36px;
-                Text { text: "Downloads"; font-size: 15px; font-weight: 600; color: #f7f7f7; vertical-alignment: center; horizontal-stretch: 1; }
+                Text { text: "Downloads"; font-size: 15px; font-weight: 600; color: Theme.ink-display; vertical-alignment: center; horizontal-stretch: 1; }
                 if !root.private-window: DownloadButton { label: "All downloads"; link: true; clicked => { root.all(); } }
             }
             for name[index] in root.names: VerticalLayout {
@@ -86,8 +87,8 @@ export component DownloadsPopover inherits Window {
                             width: 28px;
                             height: 28px;
                             y: 15px;
-                            background: root.actions[index] == "Retry" ? #ff94941a : root.actions[index] == "SHA-256" ? #34c7b61a : #1b1822;
-                            border-radius: 7px;
+                            background: root.actions[index] == "Retry" ? Theme.danger.with-alpha(0.102) : root.actions[index] == "SHA-256" ? Theme.accent.with-alpha(0.102) : Theme.control-hover;
+                            border-radius: 7px * Theme.round;
                             Icon {
                                 x: (parent.width - self.width) / 2;
                                 y: (parent.height - self.height) / 2;
@@ -97,10 +98,10 @@ export component DownloadsPopover inherits Window {
                                     : root.actions[index] == "Retry" ? Glyph.alert
                                     : root.actions[index] == "SHA-256" ? Glyph.check
                                     : Glyph.close;
-                                ink: root.actions[index] == "Pause" ? #7cb7ff
-                                    : root.actions[index] == "Retry" ? #ff9494
-                                    : root.actions[index] == "SHA-256" ? #34c7b6
-                                    : #828286;
+                                ink: root.actions[index] == "Pause" ? Theme.accent-2
+                                    : root.actions[index] == "Retry" ? Theme.danger
+                                    : root.actions[index] == "SHA-256" ? Theme.accent
+                                    : Theme.ink-muted;
                             }
                         }
                         VerticalLayout {
@@ -108,22 +109,22 @@ export component DownloadsPopover inherits Window {
                             padding-bottom: 8px;
                             spacing: 4px;
                             horizontal-stretch: 1;
-                            Text { text: name; font-size: 13px; font-weight: 500; color: #f7f7f7; overflow: elide; }
+                            Text { text: name; font-size: 13px; font-weight: 500; color: Theme.ink-display; overflow: elide; }
                             Text {
                                 text: root.statuses[index];
                                 font-size: 11.5px;
-                                color: root.actions[index] == "Retry" ? #ff9494 : #828286;
+                                color: root.actions[index] == "Retry" ? Theme.danger : Theme.ink-muted;
                                 overflow: elide;
                             }
                             if root.progress[index] >= 0: Rectangle {
                                 height: 4px;
-                                background: #24212b;
-                                border-radius: 2px;
+                                background: Theme.border-mid;
+                                border-radius: 2px * Theme.round;
                                 Rectangle {
                                     x: 0;
                                     width: parent.width * root.progress[index];
-                                    background: root.actions[index] == "Resume" ? #828286 : #34c7b6;
-                                    border-radius: 2px;
+                                    background: root.actions[index] == "Resume" ? Theme.ink-muted : Theme.accent;
+                                    border-radius: 2px * Theme.round;
                                 }
                             }
                         }
@@ -140,10 +141,10 @@ export component DownloadsPopover inherits Window {
                         y: 0px;
                         width: parent.width - 40px;
                         height: parent.height - 8px;
-                        border-radius: 7px;
+                        border-radius: 7px * Theme.round;
                         border-width: 1px;
-                        border-color: #24212b;
-                        background: #09080b;
+                        border-color: Theme.border-mid;
+                        background: Theme.bg-sunken;
                         VerticalLayout {
                             padding: 6px;
                             spacing: 4px;
@@ -155,10 +156,10 @@ export component DownloadsPopover inherits Window {
                                     text: root.hash-value;
                                     read-only: true;
                                     wrap: word-wrap;
-                                    font-family: "Cascadia Mono";
+                                    font-family: Theme.font-mono;
                                     font-size: 10.5px;
-                                    color: #dddddd;
-                                    selection-background-color: #34c7b647;
+                                    color: Theme.ink-primary;
+                                    selection-background-color: Theme.accent.with-alpha(0.278);
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
                                 }
@@ -175,7 +176,7 @@ export component DownloadsPopover inherits Window {
                             }
                             if root.verify-result != "": Text {
                                 text: root.verify-result;
-                                color: root.verify-match ? #34c7b6 : #ff9494;
+                                color: root.verify-match ? Theme.accent : Theme.danger;
                                 font-size: 11.5px;
                             }
                         }
@@ -185,7 +186,7 @@ export component DownloadsPopover inherits Window {
             Text {
                 height: 34px;
                 text: "Paused downloads end when Manul closes. Retry resumes where the server allows it.";
-                color: #828286;
+                color: Theme.ink-muted;
                 font-size: 11px;
                 wrap: word-wrap;
                 vertical-alignment: center;

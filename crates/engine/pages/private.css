@@ -17,15 +17,6 @@
 }
 
 :root {
-  color-scheme: dark;
-  --bg-window: #0d0c0e;
-  --bg-surface: #121013;
-  --bg-panel: #100e12;
-  --border-subtle: #19171e;
-  --ink-display: #f7f7f7;
-  --ink-primary: #dddddd;
-  --ink-dim: #58585b;
-  --brand-lavender: #bda0ff;
 }
 
 * {
@@ -36,14 +27,14 @@
 body {
   background: var(--bg-window);
   color: var(--ink-primary);
-  font-family: Inter, "Segoe UI", sans-serif;
+  font-family: var(--font-ui);
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 
 .viewport {
-  background: radial-gradient(circle at 50% 0%, rgba(189, 160, 255, 0.06) 0%, var(--bg-window) 55%);
+  background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--brand-lavender) 6%, transparent) 0%, var(--bg-window) 55%);
 }
 
 .newtab-wrap {
@@ -91,8 +82,8 @@ body {
   max-width: 520px;
   height: 44px;
   background: var(--bg-surface);
-  border: 1px solid rgba(189, 160, 255, 0.24);
-  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--brand-lavender) 24%, transparent);
+  border-radius: calc(12px * var(--round));
   display: flex;
   align-items: center;
   padding: 0 14px;
@@ -116,7 +107,7 @@ body {
 .private-fact-card {
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: calc(12px * var(--round));
   padding: 13px 16px;
   display: flex;
   align-items: center;
@@ -126,8 +117,8 @@ body {
 .private-fact-icon {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
-  background: rgba(189, 160, 255, 0.12);
+  border-radius: calc(8px * var(--round));
+  background: color-mix(in srgb, var(--brand-lavender) 12%, transparent);
   color: var(--brand-lavender);
   display: inline-flex;
   align-items: center;

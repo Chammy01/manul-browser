@@ -1,42 +1,18 @@
 :root {
   /* Grounds */
-  --bg-page: #080709;
-  --bg-window: #0d0c0e;
-  --bg-chrome: #050406;
-  --bg-surface: #121013;
-  --bg-surface-hover: #17151a;
-  --bg-inactive-tab: #0b0a0c;
-  --bg-panel: #100e12;
 
   /* Borders */
-  --border-subtle: #19171e;
-  --border-mid: #24212b;
-  --border-strong: #302d34;
 
   /* Ink */
-  --ink-display: #f7f7f7;
-  --ink-primary: #dddddd;
-  --ink-secondary: #aaaaaa;
-  --ink-muted: #828286;
-  --ink-dim: #58585b;
 
   /* Manul Brand Palette */
-  --brand-primary: #2D5B8A;
-  --brand-teal: #34C7B6;
-  --brand-blue: #7CB7FF;
-  --brand-lavender: #BDA0FF;
 
   /* Chips & Shields */
-  --chip-ad-bg: #242226;
-  --chip-ad-ink: #85818a;
-  --chip-blocked-bg: #2a2631;
-  --chip-blocked-ink: #d4d2d6;
+  --chip-ad-bg: var(--scrollbar-thumb);
+  --chip-ad-ink: var(--ink-muted);
+  --chip-blocked-bg: var(--popup-border);
+  --chip-blocked-ink: var(--ink-primary);
 
-  --radius-window: 10px;
-  --radius-tab: 7px;
-  --radius-control: 6px;
-  --radius-card: 10px;
-  --radius-popover: 14px;
 }
 
 * {
@@ -50,7 +26,7 @@ html, body {
   width: 100%;
   background: var(--bg-page);
   color: var(--ink-primary);
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--font-ui);
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
@@ -137,7 +113,7 @@ html, body {
   width: 100%;
   height: 36px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--round));
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-secondary);
@@ -158,7 +134,7 @@ html, body {
 }
 
 .folder-item.active {
-  background: #17151c;
+  background: var(--bg-surface-hover);
   border-color: var(--border-mid);
   color: var(--ink-display);
 }
@@ -188,13 +164,13 @@ html, body {
   color: var(--ink-dim);
   font-variant-numeric: tabular-nums;
   padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.03);
+  border-radius: calc(999px * var(--round));
+  background: color-mix(in srgb, var(--ink-display) 3%, transparent);
 }
 
 .folder-item.active .folder-count {
   color: var(--ink-secondary);
-  background: rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--ink-display) 6%, transparent);
 }
 
 /* Inline New Folder Form */
@@ -203,7 +179,7 @@ html, body {
   padding: 6px;
   background: var(--bg-surface);
   border: 1px solid var(--border-mid);
-  border-radius: 8px;
+  border-radius: calc(8px * var(--round));
   gap: 6px;
   flex-direction: column;
 }
@@ -216,7 +192,7 @@ html, body {
   width: 100%;
   height: 30px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--round));
   border: 1px solid var(--border-subtle);
   background: var(--bg-window);
   color: var(--ink-display);
@@ -238,7 +214,7 @@ html, body {
 .btn-xs {
   height: 24px;
   padding: 0 9px;
-  border-radius: 5px;
+  border-radius: calc(5px * var(--round));
   border: 1px solid var(--border-mid);
   background: transparent;
   color: var(--ink-secondary);
@@ -254,13 +230,13 @@ html, body {
 }
 
 .btn-xs--primary {
-  background: rgba(52, 199, 182, 0.16);
-  border-color: rgba(52, 199, 182, 0.35);
+  background: color-mix(in srgb, var(--brand-teal) 16%, transparent);
+  border-color: color-mix(in srgb, var(--brand-teal) 35%, transparent);
   color: var(--brand-teal);
 }
 
 .btn-xs--primary:hover {
-  background: rgba(52, 199, 182, 0.24);
+  background: color-mix(in srgb, var(--brand-teal) 24%, transparent);
   color: var(--brand-teal);
 }
 
@@ -316,7 +292,7 @@ html, body {
   height: 34px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: calc(8px * var(--round));
   display: flex;
   align-items: center;
   padding: 0 10px;
@@ -326,7 +302,7 @@ html, body {
 
 .search-box:focus-within {
   border-color: var(--brand-blue);
-  box-shadow: 0 0 0 2px rgba(124, 183, 255, 0.14);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-blue) 14%, transparent);
 }
 
 .search-box svg {
@@ -352,9 +328,9 @@ html, body {
 .add-bookmark-btn, .import-bookmark-btn {
   height: 34px;
   padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(124, 183, 255, 0.28);
-  background: rgba(45, 91, 138, 0.22);
+  border-radius: calc(8px * var(--round));
+  border: 1px solid color-mix(in srgb, var(--brand-blue) 28%, transparent);
+  background: color-mix(in srgb, var(--brand-primary) 22%, transparent);
   color: var(--brand-blue);
   font-family: inherit;
   font-size: 13px;
@@ -368,8 +344,8 @@ html, body {
 }
 
 .add-bookmark-btn:hover {
-  background: rgba(45, 91, 138, 0.34);
-  border-color: rgba(124, 183, 255, 0.45);
+  background: color-mix(in srgb, var(--brand-primary) 34%, transparent);
+  border-color: color-mix(in srgb, var(--brand-blue) 45%, transparent);
 }
 
 .import-bookmark-btn {
@@ -388,7 +364,7 @@ html, body {
 }
 
 @keyframes imported-folder {
-  from { background: rgba(52, 199, 182, .24); }
+  from { background: color-mix(in srgb, var(--brand-teal) 24%, transparent); }
 }
 
 /* Bookmarks List Scroll Area */
@@ -403,13 +379,13 @@ html, body {
 }
 
 .bookmarks-scroll::-webkit-scrollbar-track {
-  background: #0a090b;
+  background: var(--scrollbar-track);
 }
 
 .bookmarks-scroll::-webkit-scrollbar-thumb {
-  background: #23202a;
-  border-radius: 999px;
-  border: 2px solid #0a090b;
+  background: var(--scrollbar-thumb);
+  border-radius: calc(999px * var(--round));
+  border: 2px solid var(--scrollbar-track);
 }
 
 .bookmarks-list-header {
@@ -468,13 +444,13 @@ html, body {
   justify-content: center;
   color: var(--ink-dim);
   cursor: grab;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--round));
   transition: color 120ms ease, background 120ms ease;
 }
 
 .drag-handle:hover {
   color: var(--ink-secondary);
-  background: rgba(255, 255, 255, 0.05);
+  background: color-mix(in srgb, var(--ink-display) 5%, transparent);
 }
 
 .drag-handle:active {
@@ -484,7 +460,7 @@ html, body {
 .bm-favicon {
   width: 28px;
   height: 28px;
-  border-radius: 7px;
+  border-radius: calc(7px * var(--round));
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -534,7 +510,7 @@ html, body {
 .bm-action-btn {
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--round));
   border: none;
   background: transparent;
   color: var(--ink-secondary);
@@ -546,13 +522,13 @@ html, body {
 }
 
 .bm-action-btn:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: color-mix(in srgb, var(--ink-display) 7%, transparent);
   color: var(--ink-display);
 }
 
 .bm-action-btn--delete:hover {
-  background: rgba(196, 43, 28, 0.18);
-  color: #ff7b72;
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
 }
 
 .empty-state {
@@ -578,7 +554,7 @@ html, body {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(5, 4, 6, 0.72);
+  background: color-mix(in srgb, var(--bg-chrome) 72%, transparent);
   backdrop-filter: blur(4px);
   display: none;
   align-items: center;
@@ -594,11 +570,11 @@ html, body {
 .modal-card {
   width: 100%;
   max-width: 400px;
-  background: linear-gradient(180deg, #131119 0%, #0f0d15 100%);
+  background: linear-gradient(180deg, var(--popup-top) 0%, var(--popup-bottom) 100%);
   border: 1px solid var(--border-mid);
   border-radius: var(--radius-popover);
   padding: 20px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 24px 60px color-mix(in srgb, var(--shadow-base) 70%, transparent);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -637,7 +613,7 @@ html, body {
 .form-input, .form-select {
   height: 36px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--round));
   border: 1px solid var(--border-mid);
   background: var(--bg-surface);
   color: var(--ink-display);
@@ -661,7 +637,7 @@ html, body {
 .btn-modal {
   height: 34px;
   padding: 0 14px;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--round));
   border: 1px solid var(--border-mid);
   background: transparent;
   color: var(--ink-primary);
@@ -677,13 +653,13 @@ html, body {
 }
 
 .btn-modal--save {
-  background: rgba(52, 199, 182, 0.18);
-  border-color: rgba(52, 199, 182, 0.4);
+  background: color-mix(in srgb, var(--brand-teal) 18%, transparent);
+  border-color: color-mix(in srgb, var(--brand-teal) 40%, transparent);
   color: var(--brand-teal);
 }
 
 .btn-modal--save:hover {
-  background: rgba(52, 199, 182, 0.28);
+  background: color-mix(in srgb, var(--brand-teal) 28%, transparent);
 }
 
 @media (max-width: 820px) {

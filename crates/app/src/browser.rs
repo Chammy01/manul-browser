@@ -133,6 +133,10 @@ impl Shared {
         let privacy = privacy::PrivacyState::new(&store)?;
         let scripts = userscripts::ScriptsShared::new(&store)?;
         let settings = Rc::new(RefCell::new(store.settings()?));
+        // v0.1.7: before any window or WebView exists.
+        let theme = settings.borrow().theme;
+        manul_engine::theme::set(theme);
+        manul_ui::set_theme(theme);
         let updates = Rc::new(updates::UpdateShared::new(
             store.update_notice()?,
             crate::install_mode::detect(),
@@ -258,6 +262,8 @@ enum Action {
     Site(site::SiteAction),
     Downloads(downloads::DownloadsAction),
     Pages(pages::PagesAction),
+    /// v0.1.7: the theme changed; restyle this window's chrome and pages.
+    ApplyTheme,
     // ---- M4 ----
     NewPrivateWindow,
     Containers(containers::ContainersAction),
@@ -661,6 +667,7 @@ impl Browser {
             Action::Settings(action) => self.settings_action(&window, action)?,
             Action::Menu(action) => self.menu_action(&window, action)?,
             Action::NotifyPages(data) => self.notify_pages(&window, data)?,
+            Action::ApplyTheme => self.apply_theme()?,
             Action::FaviconsCleared => self.favicons_store_changed(),
             Action::TileIconsReady => self.install_tile_icons()?,
             Action::Find(action) => self.find_action(&window, action)?,
@@ -930,6 +937,7 @@ impl Browser {
         };
         if self.panel.is_none() {
             let panel = ShieldsPanel::new()?;
+            manul_ui::themed(&panel);
             let dispatch = self.dispatch.clone();
             panel.on_dismiss(move || dispatch.send(Action::DismissShieldsPanel));
             let dispatch = self.dispatch.clone();
@@ -1212,6 +1220,25 @@ impl Browser {
 
     /// M7: refresh `data` pages in every open window (this one included),
     /// e.g. after a settings change. Each window refreshes on its own queue.
+    /// v0.1.7: bring the engine, every Slint component and this window's
+    /// WebViews to the saved theme. Idempotent; each window runs it once.
+    fn apply_theme(&mut self) -> AppResult {
+        let theme = self.settings.borrow().theme;
+        manul_engine::theme::set(theme);
+        if manul_ui::current_theme() != theme {
+            manul_ui::set_theme(theme);
+        }
+        let notice = serde_json::json!({ "theme": theme.key() }).to_string();
+        // `post_message` only reaches manul:// documents.
+        for live in self.views.values() {
+            if let Err(error) = live.view.apply_theme() {
+                eprintln!("Manul: could not restyle a tab: {error}");
+            }
+            live.view.post_message(&notice)?;
+        }
+        Ok(())
+    }
+
     fn broadcast_pages(&self, data: pages::PageData) {
         self.broadcast(|| Action::NotifyPages(data));
     }

@@ -204,6 +204,7 @@ impl Browser {
     fn open_palette(&mut self, window: &AppWindow) -> AppResult {
         if self.palette.popup.is_none() {
             let popup = CommandPalette::new()?;
+            manul_ui::themed(&popup);
             let dispatch = self.dispatch.clone();
             popup.on_search(move |query| {
                 dispatch.send(Action::Palette(PaletteAction::Query(query.to_string())))

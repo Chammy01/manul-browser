@@ -153,6 +153,7 @@ impl Browser {
         };
         if self.menu.popup.is_none() {
             let popup = MainMenu::new()?;
+            manul_ui::themed(&popup);
             let dispatch = self.dispatch.clone();
             popup.on_activated(move |id| {
                 dispatch.send(Action::Menu(MenuAction::Activate(id.to_string())));

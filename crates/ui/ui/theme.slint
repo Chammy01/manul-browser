@@ -1,0 +1,111 @@
+// v0.1.7 theme tokens (docs/v0.1.7-spec.md section 2). Defaults are Manul
+// Dark; Rust (`manul_ui::themed`) copies the active `manul_theme::Tokens` into
+// every window's instance of this global, so each root component stays in sync.
+export global Theme {
+    // Polarity and structure
+    in-out property <bool> dark: true;
+    /// 0 flat, 1 glass, 2 soft, 3 pixel, 4 bevel (`manul_theme::Frame`).
+    in-out property <int> frame: 0;
+    in-out property <float> round: 1.0;
+    in-out property <length> r-tab: 7px;
+    in-out property <length> r-field: 8px;
+    in-out property <length> r-popup: 14px;
+    in-out property <length> r-card: 12px;
+    in-out property <length> accent-border: 1px;
+    in-out property <string> font-ui: "Inter";
+    in-out property <string> font-mono: "Cascadia Mono";
+    in-out property <bool> url-mono: false;
+    /// Theme mark index (`manul_theme::ThemeId::ALL` order); 0 keeps the
+    /// v0.1.6 Manul marks, including the private-window variant.
+    in-out property <int> mark: 0;
+    in-out property <bool> logo-pixelated: false;
+    out property <image> logo: root.mark == 1 ? @image-url("../../theme/marks/glass.svg")
+        : root.mark == 2 ? @image-url("../../theme/marks/kawaii.svg")
+        : root.mark == 3 ? @image-url("../../theme/marks/scifi.svg")
+        : root.mark == 4 ? @image-url("../../theme/marks/cottage.svg")
+        : root.mark == 5 ? @image-url("../../theme/marks/retro.svg")
+        : @image-url("../assets/manul-mark-16.svg");
+
+    // Surfaces
+    in-out property <color> bg-page: #080709;
+    in-out property <color> bg-window: #0d0c0e;
+    in-out property <color> bg-chrome: #050406;
+    in-out property <color> bg-toolbar: #0d0c0e;
+    in-out property <color> bg-surface: #121013;
+    in-out property <color> bg-surface-focus: #151318;
+    in-out property <color> bg-hover: #17151a;
+    in-out property <color> bg-panel: #100e12;
+    in-out property <color> bg-panel-hover: #141217;
+    in-out property <color> bg-sunken: #09080b;
+    in-out property <color> popup-top: #131119;
+    in-out property <color> popup-bottom: #0f0d15;
+    in-out property <color> row-selected: #1b1822;
+    in-out property <color> row-highlight: #1a1824;
+    in-out property <color> control: #17151d;
+    in-out property <color> control-hover: #1c1a23;
+    in-out property <color> key-bg: #1a1821;
+    in-out property <color> shields-bg: #141319;
+    in-out property <color> tab-idle: #0b0a0c;
+    in-out property <color> tab-hover: #111014;
+    in-out property <color> tab-active: #0d0c0e;
+    in-out property <color> pinned-bg: #131117;
+    in-out property <color> toggle-off: #29262c;
+    in-out property <color> strip-warn: #100f0c;
+    in-out property <color> strip-info: #0f0d13;
+    in-out property <color> strip-danger: #110c0e;
+
+    // Lines
+    in-out property <color> border-subtle: #19171e;
+    in-out property <color> border-mid: #24212b;
+    in-out property <color> border-strong: #302d34;
+    in-out property <color> popup-border: #262330;
+    in-out property <color> key-border: #2a2735;
+
+    // Ink
+    in-out property <color> ink-display: #f7f7f7;
+    in-out property <color> ink-primary: #dddddd;
+    in-out property <color> ink-secondary: #aaaaaa;
+    in-out property <color> ink-muted: #828286;
+    in-out property <color> ink-hint: #777777;
+    in-out property <color> ink-icon: #88868f;
+    in-out property <color> ink-icon-dim: #7c7985;
+    in-out property <color> chrome-icon: #9e9ca6;
+    in-out property <color> ink-faint: #6b6872;
+    in-out property <color> ink-disabled: #46444c;
+    in-out property <color> ink-dim: #58585b;
+    in-out property <color> shields-ink: #f7f7f7;
+    in-out property <color> on-row-selected: #f7f7f7;
+
+    // Accent and status
+    in-out property <color> accent: #34c7b6;
+    in-out property <color> accent-2: #7cb7ff;
+    in-out property <color> accent-private: #bda0ff;
+    in-out property <color> on-accent: #080709;
+    in-out property <color> selection: #2d5b8a;
+    in-out property <color> on-selection: #f7f7f7;
+    in-out property <color> selection-ink: #8ab8e6;
+    in-out property <color> danger: #ff9494;
+    in-out property <color> danger-soft: #ffa2a8;
+    in-out property <color> warning: #e9c98a;
+    in-out property <color> close-hover: #c42b1c;
+    in-out property <color> hover-overlay: #ffffff14;
+    in-out property <color> shadow: #00000088;
+
+    // Structure
+    in-out property <color> bevel-hi: #302d34;
+    in-out property <color> bevel-lo: #19171e;
+    in-out property <color> bevel-dark: #050406;
+    in-out property <color> caption-from: #050406;
+    in-out property <color> caption-to: #050406;
+    in-out property <color> backdrop-0: #0d0c0e;
+    in-out property <color> backdrop-1: #0d0c0e;
+    in-out property <color> backdrop-2: #0d0c0e;
+    in-out property <color> backdrop-3: #0d0c0e;
+
+    // Derived helpers
+    out property <bool> glass: root.frame == 1;
+    out property <bool> soft: root.frame == 2;
+    out property <bool> pixel: root.frame == 3;
+    out property <bool> bevel: root.frame == 4;
+    out property <brush> popup-fill: @linear-gradient(180deg, root.popup-top, root.popup-bottom);
+}

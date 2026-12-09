@@ -1,5 +1,6 @@
 import { Icon, IconButton, Glyph } from "icons.slint";
 import { Motion } from "motion.slint";
+import { Theme } from "theme.slint";
 
 export struct StripItem {
     id: int,
@@ -27,7 +28,7 @@ export struct StripItem {
 component StripCell inherits Rectangle {
     in property <StripItem> item;
     in property <bool> private-window;
-    private property <color> accent: root.private-window ? #bda0ff : root.item.accent;
+    private property <color> accent: root.private-window ? Theme.accent-private : root.item.accent;
     callback activated;
     callback closed;
     callback new-group;
@@ -76,7 +77,7 @@ component StripCell inherits Rectangle {
             y: 8px;
             width: 1px;
             height: 18px;
-            background: #24212b;
+            background: Theme.border-mid;
         }
 
         // The hidden measurement label lets long chip names elide before they
@@ -91,7 +92,7 @@ component StripCell inherits Rectangle {
         if root.item.chip: Rectangle {
             y: 4px;
             height: 24px;
-            border-radius: 6px;
+            border-radius: 6px * Theme.round;
             border-width: 1px;
             border-color: root.item.accent.with-alpha(0.30);
             background: root.item.accent.with-alpha(chip-pointer.has-hover ? 0.20 : 0.14);
@@ -104,7 +105,7 @@ component StripCell inherits Rectangle {
                 y: 9px;
                 width: 6px;
                 height: 6px;
-                border-radius: 3px;
+                border-radius: 3px * Theme.round;
                 background: root.item.accent;
             }
 
@@ -128,14 +129,14 @@ component StripCell inherits Rectangle {
 
         if !root.item.chip: Rectangle {
             width: root.width;
-            border-top-left-radius: 7px;
-            border-top-right-radius: 7px;
+            border-top-left-radius: 7px * Theme.round;
+            border-top-right-radius: 7px * Theme.round;
             border-width: root.item.active ? 1px : 0px;
-            border-color: #19171e;
-            background: root.dragging ? #1b1822 : root.item.active ? #0d0c0e : tab-pointer.has-hover ? #111014 : #0b0a0c;
+            border-color: Theme.border-subtle;
+            background: root.dragging ? Theme.control-hover : root.item.active ? Theme.tab-active : tab-pointer.has-hover ? Theme.tab-hover : Theme.tab-idle;
             drop-shadow-blur: root.dragging ? 12px : 0px;
             drop-shadow-offset-y: root.dragging ? 4px : 0px;
-            drop-shadow-color: root.dragging ? #00000088 : transparent;
+            drop-shadow-color: root.dragging ? Theme.shadow : transparent;
             accessible-role: tab;
             accessible-label: root.item.label;
             accessible-action-default => { root.activated(); }
@@ -149,7 +150,7 @@ component StripCell inherits Rectangle {
                     width: 6px;
                     height: 6px;
                     y: (parent.height - self.height) / 2;
-                    border-radius: 3px;
+                    border-radius: 3px * Theme.round;
                     background: root.item.container-color;
                 }
 
@@ -161,17 +162,17 @@ component StripCell inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         width: 16px;
                         height: 16px;
-                        border-radius: 4px;
+                        border-radius: 4px * Theme.round;
                         property <bool> show-favicon: root.item.has-favicon && !root.item.loading && !root.item.internal;
                         background: root.item.crashed || root.item.internal || self.show-favicon ? transparent
                             : root.item.active && root.accent == #34c7b6
-                            ? @linear-gradient(135deg, #2d5b8a, #34c7b6)
+                            ? @linear-gradient(135deg, Theme.selection, Theme.accent)
                             : root.accent.with-alpha(0.16);
                         opacity: root.item.sleeping ? 0.45 : 1;
 
                         if root.item.crashed: Icon {
                             commands: "M12 3L22 20H2ZM12 9V13M12 16H12.1";
-                            ink: #ff9494;
+                            ink: Theme.danger;
                             icon-size: 15px;
                         }
                         if root.item.loading && !root.item.crashed: Rectangle {
@@ -179,7 +180,7 @@ component StripCell inherits Rectangle {
                             y: 4px;
                             width: 8px;
                             height: 8px;
-                            border-radius: 4px;
+                            border-radius: 4px * Theme.round;
                             background: root.accent;
                             opacity: Motion.reduced ? 1 : 0.65 + 0.35 * sin(animation-tick() / 3ms * 1deg);
                         }
@@ -187,9 +188,10 @@ component StripCell inherits Rectangle {
                         if !root.item.crashed && !root.item.loading && root.item.internal: Image {
                             width: parent.width;
                             height: parent.height;
-                            source: root.private-window
+                            source: root.private-window && Theme.mark == 0
                                 ? @image-url("../assets/manul-mark-private-16.svg")
-                                : @image-url("../assets/manul-mark-16.svg");
+                                : Theme.logo;
+                            image-rendering: Theme.logo-pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
                             image-fit: contain;
                         }
 
@@ -206,7 +208,7 @@ component StripCell inherits Rectangle {
                         if !root.item.crashed && !root.item.loading && !root.item.internal: Text {
                             opacity: parent.show-favicon ? 1 - favicon-image.opacity : 1;
                             text: root.item.initial;
-                            color: root.item.active ? #f7f7f7 : root.accent;
+                            color: root.item.active ? Theme.ink-display : root.accent;
                             font-size: 10px;
                             font-weight: 700;
                             horizontal-alignment: center;
@@ -219,7 +221,7 @@ component StripCell inherits Rectangle {
                     min-width: 0px;
                     horizontal-stretch: 1;
                     text: root.item.label;
-                    color: root.item.active ? #f7f7f7 : tab-pointer.has-hover ? #dddddd : #88868f;
+                    color: root.item.active ? Theme.ink-display : tab-pointer.has-hover ? Theme.ink-primary : Theme.ink-icon;
                     opacity: root.item.sleeping ? 0.55 : 1;
                     font-size: 12px;
                     font-weight: root.item.active ? 500 : 400;
@@ -273,11 +275,11 @@ component StripCell inherits Rectangle {
                 height: self.width;
                 icon-size: root.item.pinned ? 12px : 14px;
                 border-radius: root.item.pinned ? 7px : 6px;
-                background: root.item.pinned ? #131117 : transparent;
+                background: root.item.pinned ? Theme.pinned-bg : transparent;
                 glyph: root.item.audio == 2 ? "M3 9H7L12 4V20L7 15H3ZM16 9L21 15M21 9L16 15"
                     : "M3 9H7L12 4V20L7 15H3ZM16 8Q20 12 16 16M19 5Q25 12 19 19";
                 label: root.item.audio == 2 ? "Unmute tab" : "Mute tab";
-                ink: root.item.audio == 2 ? #88868f : #dddddd;
+                ink: root.item.audio == 2 ? Theme.ink-icon : Theme.ink-primary;
                 clicked => { root.toggle-mute(); }
             }
             close-button := IconButton {
@@ -286,12 +288,12 @@ component StripCell inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 width: 18px;
                 height: 18px;
-                border-radius: 4px;
+                border-radius: 4px * Theme.round;
                 icon-size: 11px;
                 glyph: Glyph.close;
                 label: "Close tab";
-                ink: #6b6872;
-                hover-background: #ffffff14;
+                ink: Theme.ink-faint;
+                hover-background: Theme.hover-overlay;
                 clicked => { root.closed(); }
             }
         }
@@ -301,7 +303,7 @@ component StripCell inherits Rectangle {
             y: parent.height - self.height;
             width: root.item.has-container ? parent.width - 16px : parent.width + (root.item.joins-next ? 4px : 0px);
             height: 2px;
-            border-top-left-radius: 2px;
+            border-top-left-radius: 2px * Theme.round;
             border-top-right-radius: root.item.joins-next && !root.item.has-container ? 0px : 2px;
             background: root.item.has-container ? root.item.container-color : root.accent;
             opacity: root.item.active || root.item.has-container ? 1 : 0.9;
@@ -364,7 +366,7 @@ export component TabStrip inherits Rectangle {
     }
 
     height: 42px;
-    background: #050406;
+    background: Theme.bg-chrome;
 
     TouchArea {
         private property <duration> last-press: -1s;
@@ -412,9 +414,10 @@ export component TabStrip inherits Rectangle {
             y: 9px;
             width: 24px;
             height: 16px;
-            source: root.private-window
+            source: root.private-window && Theme.mark == 0
                 ? @image-url("../assets/manul-mark-private-16.svg")
-                : @image-url("../assets/manul-mark-16.svg");
+                : Theme.logo;
+            image-rendering: Theme.logo-pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
         }
     }
 
@@ -423,22 +426,22 @@ export component TabStrip inherits Rectangle {
         y: 9px;
         width: 76px;
         height: 24px;
-        border-radius: 6px;
+        border-radius: 6px * Theme.round;
         border-width: 1px;
-        border-color: #bda0ff57;
-        background: #bda0ff24;
+        border-color: Theme.accent-private.with-alpha(0.341);
+        background: Theme.accent-private.with-alpha(0.141);
         Icon {
             x: 9px;
             y: 5.5px;
             icon-size: 13px;
             commands: Glyph.mask;
-            ink: #bda0ff;
+            ink: Theme.accent-private;
         }
         Text {
             x: 27px;
             height: parent.height;
             text: "Private";
-            color: #bda0ff;
+            color: Theme.accent-private;
             font-size: 11px;
             font-weight: 600;
             letter-spacing: 0.15px;
@@ -506,7 +509,7 @@ export component TabStrip inherits Rectangle {
                     y: 8px;
                     width: 1px;
                     height: 18px;
-                    background: #24212b;
+                    background: Theme.border-mid;
                 }
                 IconButton {
                     x: 2px;
@@ -516,7 +519,7 @@ export component TabStrip inherits Rectangle {
                     icon-size: 14px;
                     glyph: Glyph.plus;
                     label: "New tab";
-                    ink: #88868f;
+                    ink: Theme.chrome-icon;
                     clicked => { root.activate-chrome(); root.new-tab(); }
                     right-clicked => { root.new-tab-menu(new-tab-buttons.absolute-position.x + 2px); }
                 }
@@ -528,7 +531,7 @@ export component TabStrip inherits Rectangle {
                     icon-size: 12px;
                     glyph: Glyph.chevron-down;
                     label: "New tab options";
-                    ink: #88868f;
+                    ink: Theme.chrome-icon;
                     clicked => { root.new-tab-menu(new-tab-buttons.absolute-position.x + 2px); }
                 }
             }
@@ -544,8 +547,8 @@ export component TabStrip inherits Rectangle {
             height: 42px;
             border-radius: 0px;
             icon-size: 12px;
-            ink: #9e9ca6;
-            hover-background: #19171e;
+            ink: Theme.chrome-icon;
+            hover-background: Theme.hover-overlay;
             glyph: Glyph.minimize;
             label: "Minimize window";
             clicked => { root.minimize(); }
@@ -555,8 +558,8 @@ export component TabStrip inherits Rectangle {
             height: 42px;
             border-radius: 0px;
             icon-size: 12px;
-            ink: #9e9ca6;
-            hover-background: #19171e;
+            ink: Theme.chrome-icon;
+            hover-background: Theme.hover-overlay;
             glyph: root.maximized ? Glyph.restore : Glyph.maximize;
             label: root.maximized ? "Restore window" : "Maximize window";
             clicked => { root.maximize(); }
@@ -566,8 +569,8 @@ export component TabStrip inherits Rectangle {
             height: 42px;
             border-radius: 0px;
             icon-size: 12px;
-            ink: #9e9ca6;
-            hover-background: #c42b1c;
+            ink: Theme.chrome-icon;
+            hover-background: Theme.close-hover;
             glyph: Glyph.close;
             label: "Close window";
             clicked => { root.close(); }
@@ -577,11 +580,11 @@ export component TabStrip inherits Rectangle {
     Rectangle {
         y: parent.height - 1px;
         height: 1px;
-        background: #131117;
+        background: Theme.border-subtle;
     }
     if root.private-window: Rectangle {
         y: 0px;
         height: 2px;
-        background: #bda0ff;
+        background: Theme.accent-private;
     }
 }
