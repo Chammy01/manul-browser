@@ -65,7 +65,7 @@ svg { display: block; }
 [data-layout=gallery] .hide { top: 6px; right: 6px; }
 .g-caption { position: absolute; left: 0; right: 0; top: calc(100% - 4px); text-align: center; pointer-events: none; transition: opacity 160ms ease; }
 .g-caption b { display: block; font-size: 15px; font-weight: 650; color: var(--ink-display); letter-spacing: -.005em; }
-.g-caption span { font-size: 12px; color: var(--ink-muted); }
+.g-caption span { font-size: 12px; color: var(--ink-secondary); }
 .g-arrow { position: absolute; top: 69px; z-index: 5; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border-mid); background: color-mix(in srgb, var(--bg-surface) 85%, transparent); color: var(--ink-display); display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity 160ms ease; }
 .g-arrow.prev { left: max(8px, calc(50% - 380px)); }
 .g-arrow.next { right: max(8px, calc(50% - 380px)); }

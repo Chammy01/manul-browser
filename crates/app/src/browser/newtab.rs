@@ -12,6 +12,8 @@ use super::{AppResult, Browser, unix_now, web_host};
 
 const HIDDEN: &str = "ntp.hidden";
 const PINNED: &str = "ntp.pinned";
+/// The Favorite removed by the last hide, so Undo (`newtab.unhide`) can put it back.
+const UNDO: &str = "ntp.undo";
 const SITE_LIMIT: usize = 14;
 
 #[derive(Deserialize)]
@@ -40,7 +42,7 @@ struct Site {
 }
 
 /// A Favorite as stored in `ntp.pinned`.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Pinned {
     host: String,
     url: String,
@@ -160,12 +162,35 @@ fn unpin_site(store: &SessionStore, host: &str) -> AppResult {
     Ok(())
 }
 
+/// A hidden Favorite and the slot it had.
+#[derive(Serialize, Deserialize)]
+struct Undo {
+    index: usize,
+    pin: Pinned,
+}
+
+fn last_hidden_pin(store: &SessionStore) -> AppResult<Option<Undo>> {
+    Ok(match store.pref(UNDO)? {
+        Some(value) => serde_json::from_str(&value).unwrap_or(None),
+        None => None,
+    })
+}
+
 fn unhide_site(store: &SessionStore, host: &str) -> AppResult {
     let mut hidden = hidden_hosts(store)?;
     let before = hidden.len();
     hidden.retain(|entry| entry != host);
     if hidden.len() != before {
         save(store, HIDDEN, &hidden)?;
+    }
+    // Undo of a hidden Favorite restores it to its old slot.
+    if let Some(undo) = last_hidden_pin(store)?.filter(|undo| undo.pin.host == host) {
+        let mut pinned = pinned_sites(store)?;
+        if pinned.len() < SITE_LIMIT && !pinned.iter().any(|pin| pin.host == host) {
+            pinned.insert(undo.index.min(pinned.len()), undo.pin);
+            save(store, PINNED, &pinned)?;
+        }
+        store.set_pref(UNDO, "null")?;
     }
     Ok(())
 }
@@ -177,6 +202,15 @@ fn hide_site(store: &SessionStore, host: &str, now: i64) -> AppResult {
             hidden.push(host.to_owned());
             save(store, HIDDEN, &hidden)?;
         }
+        let pinned = pinned_sites(store)?;
+        let undo = pinned
+            .iter()
+            .position(|pin| pin.host == host)
+            .map(|index| Undo {
+                index,
+                pin: pinned[index].clone(),
+            });
+        store.set_pref(UNDO, &serde_json::to_string(&undo)?)?;
         unpin_site(store, host)?;
     }
     Ok(())
@@ -335,12 +369,16 @@ mod tests {
         // Hiding again does not duplicate.
         hide_site(&store, "a.example", 100).unwrap();
         assert_eq!(hidden_hosts(&store).unwrap().len(), 1);
-        // Undo.
+        // Undo restores the Favorite, not just the site.
         unhide_site(&store, "a.example").unwrap();
-        assert_eq!(
-            hosts(&sites(&store, 100).unwrap()),
-            ["b.example", "a.example"]
-        );
+        let after = sites(&store, 100).unwrap();
+        assert_eq!(hosts(&after), ["a.example", "b.example"]);
+        assert!(after[0].pinned);
+        // Undo of a plain Recent site does not pin it.
+        hide_site(&store, "b.example", 100).unwrap();
+        unhide_site(&store, "b.example").unwrap();
+        assert!(!sites(&store, 100).unwrap()[1].pinned);
+        unpin_site(&store, "a.example").unwrap();
         // Pinning clears a leftover hidden entry (a hand-edited pref).
         store.set_pref(HIDDEN, r#"["a.example"]"#).unwrap();
         store
@@ -354,6 +392,31 @@ mod tests {
         // Unpin and unhide are idempotent.
         unpin_site(&store, "nope.example").unwrap();
         ununhide(&store);
+    }
+
+    #[test]
+    fn undo_puts_a_hidden_favorite_back_in_its_slot() {
+        let store = SessionStore::open_in_memory().unwrap();
+        for (host, time) in [("a.example", 10), ("b.example", 20), ("c.example", 30)] {
+            visit(&store, host, time);
+            pin_site(&store, host, 100).unwrap();
+        }
+        hide_site(&store, "b.example", 100).unwrap();
+        assert_eq!(
+            hosts(&sites(&store, 100).unwrap()),
+            ["a.example", "c.example"]
+        );
+        unhide_site(&store, "b.example").unwrap();
+        let pins: Vec<_> = pinned_sites(&store)
+            .unwrap()
+            .into_iter()
+            .map(|pin| pin.host)
+            .collect();
+        assert_eq!(pins, ["a.example", "b.example", "c.example"]);
+        // The record is consumed: a second unhide changes nothing.
+        unpin_site(&store, "b.example").unwrap();
+        unhide_site(&store, "b.example").unwrap();
+        assert_eq!(pinned_sites(&store).unwrap().len(), 2);
     }
 
     fn ununhide(store: &SessionStore) {
