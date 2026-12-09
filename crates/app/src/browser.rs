@@ -136,6 +136,7 @@ impl Shared {
         // v0.1.7: before any window or WebView exists.
         let theme = settings.borrow().theme;
         manul_engine::theme::set(theme);
+        manul_engine::theme::set_motion(settings.borrow().newtab_motion);
         manul_ui::set_theme(theme);
         let updates = Rc::new(updates::UpdateShared::new(
             store.update_notice()?,
@@ -1223,12 +1224,16 @@ impl Browser {
     /// v0.1.7: bring the engine, every Slint component and this window's
     /// WebViews to the saved theme. Idempotent; each window runs it once.
     fn apply_theme(&mut self) -> AppResult {
-        let theme = self.settings.borrow().theme;
+        let (theme, motion) = {
+            let settings = self.settings.borrow();
+            (settings.theme, settings.newtab_motion)
+        };
         manul_engine::theme::set(theme);
+        manul_engine::theme::set_motion(motion);
         if manul_ui::current_theme() != theme {
             manul_ui::set_theme(theme);
         }
-        let notice = serde_json::json!({ "theme": theme.key() }).to_string();
+        let notice = serde_json::json!({ "theme": theme.key(), "motion": motion }).to_string();
         // `post_message` only reaches manul:// documents.
         for live in self.views.values() {
             if let Err(error) = live.view.apply_theme() {

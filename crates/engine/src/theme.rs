@@ -3,7 +3,7 @@
 
 use std::sync::{
     OnceLock,
-    atomic::{AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicU8, Ordering},
 };
 
 use manul_theme::{Scheme, ThemeId};
@@ -13,6 +13,16 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 
 static ACTIVE: AtomicU8 = AtomicU8::new(0);
+static MOTION: AtomicBool = AtomicBool::new(true);
+
+/// v0.1.8 Animated new tab: stamped as `data-motion` on `manul://` pages.
+pub fn set_motion(on: bool) {
+    MOTION.store(on, Ordering::Relaxed);
+}
+
+pub fn motion() -> bool {
+    MOTION.load(Ordering::Relaxed)
+}
 
 /// Sets the theme used by new tabs and `manul://` responses. Live tabs follow
 /// through [`crate::TabView::apply_theme`].

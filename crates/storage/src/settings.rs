@@ -105,6 +105,8 @@ pub struct Settings {
     pub update_check: bool,
     /// v0.1.7 appearance; Manul Dark for fresh profiles and upgraders.
     pub theme: ThemeId,
+    /// v0.1.8 Animated new tab; on unless the user turns it off.
+    pub newtab_motion: bool,
 }
 
 /// What the last update check found. Kept apart from `Settings`: the user
@@ -129,6 +131,7 @@ impl Default for Settings {
             trusted_scriptlets: true,
             update_check: true,
             theme: ThemeId::Manul,
+            newtab_motion: true,
         }
     }
 }
@@ -166,6 +169,7 @@ const KEY_ASK_DOWNLOAD: &str = "settings.ask_download";
 const KEY_TRUSTED_SCRIPTLETS: &str = "settings.trusted_scriptlets";
 const KEY_UPDATE_CHECK: &str = "settings.update_check";
 const KEY_THEME: &str = "settings.theme";
+const KEY_NEWTAB_MOTION: &str = "settings.newtab_motion";
 const KEY_UPDATE_LAST: &str = "update.last_check";
 const KEY_UPDATE_AVAILABLE: &str = "update.available";
 const KEY_RESTORE_ONCE: &str = "update.restore_once";
@@ -231,6 +235,7 @@ impl SessionStore {
             .pref(KEY_THEME)?
             .and_then(|key| ThemeId::from_key(&key))
             .unwrap_or_default();
+        settings.newtab_motion = self.pref(KEY_NEWTAB_MOTION)?.as_deref() != Some("0");
         Ok(settings)
     }
 
@@ -324,6 +329,10 @@ impl SessionStore {
             if settings.update_check { "1" } else { "0" },
         )?;
         self.set_pref(KEY_THEME, settings.theme.key())?;
+        self.set_pref(
+            KEY_NEWTAB_MOTION,
+            if settings.newtab_motion { "1" } else { "0" },
+        )?;
         Ok(())
     }
 }
@@ -392,6 +401,7 @@ mod tests {
             trusted_scriptlets: false,
             update_check: false,
             theme: ThemeId::Retro,
+            newtab_motion: false,
         };
         store.set_settings(&settings).unwrap();
         assert_eq!(store.settings().unwrap(), settings);
@@ -542,6 +552,36 @@ mod tests {
         store.set_pref(KEY_THEME, "aurora").unwrap();
         assert_eq!(store.settings().unwrap().theme, ThemeId::Manul);
         assert_eq!(store.pref(KEY_THEME).unwrap().as_deref(), Some("aurora"));
+    }
+
+    #[test]
+    fn newtab_motion_defaults_on_and_round_trips() {
+        let store = store();
+        assert!(Settings::default().newtab_motion);
+        assert!(store.settings().unwrap().newtab_motion);
+        for on in [false, true] {
+            let settings = Settings {
+                newtab_motion: on,
+                ..Settings::default()
+            };
+            store.set_settings(&settings).unwrap();
+            assert_eq!(
+                store.pref(KEY_NEWTAB_MOTION).unwrap().as_deref(),
+                Some(if on { "1" } else { "0" })
+            );
+            assert_eq!(store.settings().unwrap().newtab_motion, on);
+        }
+    }
+
+    #[test]
+    fn garbage_newtab_motion_reads_on_without_rewriting() {
+        let store = store();
+        store.set_pref(KEY_NEWTAB_MOTION, "maybe").unwrap();
+        assert!(store.settings().unwrap().newtab_motion);
+        assert_eq!(
+            store.pref(KEY_NEWTAB_MOTION).unwrap().as_deref(),
+            Some("maybe")
+        );
     }
 
     #[test]

@@ -218,3 +218,74 @@ fn structural_motifs_use_the_tested_pattern_colors() {
         }
     }
 }
+
+/// v0.1.8 new-tab contrast (spec section 7).
+#[test]
+fn newtab_text_meets_aa_on_its_planes() {
+    let mut fails = Vec::new();
+    let mut check = |name: String, ink: Rgba, bg: Rgba| {
+        let ratio = ink.over(bg).contrast(bg);
+        if ratio < 4.5 {
+            fails.push(format!("{name} {ratio:.2}"));
+        }
+    };
+
+    // Old-School: white desktop labels on the teal desktop, and the dotted
+    // selection box (label text on the selected row color).
+    let retro = ThemeId::Retro.tokens();
+    check("retro white on #008080".into(), c(0xffffff), c(0x008080));
+    check(
+        "retro on_row_selected/row_selected".into(),
+        retro.on_row_selected,
+        retro.row_selected,
+    );
+
+    // Manul Dark gallery: floor text under the full-strength spotlight
+    // (accent_2 at 13%, accent at 22%). `ink_muted` (#828286) is
+    // only 3.45:1 there, so gallery text under the spotlight uses ink_secondary.
+    let dark = ThemeId::Manul.tokens();
+    for (spot_name, spot) in [
+        ("accent_2@13%", with_alpha(dark.accent_2, 0x21)),
+        ("accent@22%", with_alpha(dark.accent, 0x38)),
+    ] {
+        for (ink_name, ink) in [
+            ("ink_display", dark.ink_display),
+            ("ink_secondary", dark.ink_secondary),
+        ] {
+            check(
+                format!("manul {ink_name} over {spot_name}"),
+                ink,
+                spot.over(dark.bg_window),
+            );
+        }
+    }
+
+    // Cottage signboards: parchment surface and the sign cream.
+    let cottage = ThemeId::Cottage.tokens();
+    check(
+        "cottage ink_display/bg_surface".into(),
+        cottage.ink_display,
+        cottage.bg_surface,
+    );
+    check(
+        "cottage ink_display/#fbf6e9".into(),
+        cottage.ink_display,
+        c(0xfbf6e9),
+    );
+
+    // Kawaii charm labels over each drifting motif color.
+    let kawaii = ThemeId::Kawaii.tokens();
+    for p in kawaii.pattern {
+        check(
+            format!("kawaii ink_display over pattern {}", p.css()),
+            kawaii.ink_display,
+            p.over(kawaii.bg_page.over(kawaii.backdrop[0])),
+        );
+    }
+    assert!(fails.is_empty(), "{fails:#?}");
+}
+
+/// `color` with its alpha replaced.
+fn with_alpha(color: Rgba, alpha: u8) -> Rgba {
+    Rgba((color.0 & 0xffff_ff00) | u32::from(alpha))
+}

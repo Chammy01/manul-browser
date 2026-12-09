@@ -1,4 +1,5 @@
-//! History-ranked top sites and persistent host exclusions for the new tab.
+//! New-tab sites: pinned Favorites first, then history-ranked Recent minus
+//! pinned and hidden hosts (v0.1.8).
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,6 +11,7 @@ use serde_json::{Value, json};
 use super::{AppResult, Browser, unix_now, web_host};
 
 const HIDDEN: &str = "ntp.hidden";
+const PINNED: &str = "ntp.pinned";
 const SITE_LIMIT: usize = 14;
 
 #[derive(Deserialize)]
@@ -19,6 +21,12 @@ enum NewTabRequest {
     Sites,
     #[serde(rename = "newtab.hide")]
     Hide { host: String },
+    #[serde(rename = "newtab.pin")]
+    Pin { host: String },
+    #[serde(rename = "newtab.unpin")]
+    Unpin { host: String },
+    #[serde(rename = "newtab.unhide")]
+    Unhide { host: String },
 }
 
 #[derive(Serialize)]
@@ -28,6 +36,15 @@ struct Site {
     title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     icon: Option<String>,
+    pinned: bool,
+}
+
+/// A Favorite as stored in `ntp.pinned`.
+#[derive(Serialize, Deserialize)]
+struct Pinned {
+    host: String,
+    url: String,
+    title: String,
 }
 
 fn hidden_hosts(store: &SessionStore) -> AppResult<Vec<String>> {
@@ -36,26 +53,43 @@ fn hidden_hosts(store: &SessionStore) -> AppResult<Vec<String>> {
         .map_or_else(|| Ok(Vec::new()), |value| Ok(serde_json::from_str(&value)?))
 }
 
-fn top_sites(store: &SessionStore, hidden: &[String], now: i64) -> AppResult<Vec<Site>> {
-    let hidden: HashSet<_> = hidden.iter().map(String::as_str).collect();
-    let mut limit = 128;
+fn pinned_sites(store: &SessionStore) -> AppResult<Vec<Pinned>> {
+    store
+        .pref(PINNED)?
+        .map_or_else(|| Ok(Vec::new()), |value| Ok(serde_json::from_str(&value)?))
+}
+
+fn save<T: Serialize>(store: &SessionStore, key: &str, list: &[T]) -> AppResult {
+    store.set_pref(key, &serde_json::to_string(list)?)?;
+    Ok(())
+}
+
+/// History-ranked sites, at most `limit`, skipping `excluded` hosts.
+fn top_sites(
+    store: &SessionStore,
+    excluded: &[String],
+    limit: usize,
+    now: i64,
+) -> AppResult<Vec<Site>> {
+    let excluded: HashSet<_> = excluded.iter().map(String::as_str).collect();
+    let mut query = 128;
     loop {
-        let history = store.suggest_history("", now, limit)?;
-        let exhausted = history.len() < limit;
+        let history = store.suggest_history("", now, query)?;
+        let exhausted = history.len() < query;
         let mut positions: HashMap<String, usize> = HashMap::new();
         let mut sites: Vec<Site> = Vec::new();
         for visit in history {
             let Some(host) = web_host(&visit.url) else {
                 continue;
             };
-            if hidden.contains(host.as_ref()) {
+            if excluded.contains(host.as_ref()) {
                 continue;
             }
             if let Some(&index) = positions.get(host.as_ref()) {
                 if sites[index].title.is_empty() && !visit.title.trim().is_empty() {
                     sites[index].title = visit.title;
                 }
-            } else if sites.len() < SITE_LIMIT {
+            } else if sites.len() < limit {
                 let host = host.into_owned();
                 positions.insert(host.clone(), sites.len());
                 sites.push(Site {
@@ -63,14 +97,89 @@ fn top_sites(store: &SessionStore, hidden: &[String], now: i64) -> AppResult<Vec
                     url: visit.url,
                     title: visit.title.trim().to_owned(),
                     icon: None,
+                    pinned: false,
                 });
             }
         }
-        if exhausted || sites.len() == SITE_LIMIT {
+        if exhausted || sites.len() == limit {
             return Ok(sites);
         }
-        limit *= 2;
+        query *= 2;
     }
+}
+
+/// The page's one ordered set: Favorites in pin order, then Recent; 14 total.
+/// Favorites show even when history no longer has them.
+fn sites(store: &SessionStore, now: i64) -> AppResult<Vec<Site>> {
+    let mut excluded = hidden_hosts(store)?;
+    let mut sites: Vec<Site> = pinned_sites(store)?
+        .into_iter()
+        .take(SITE_LIMIT)
+        .map(|pin| Site {
+            host: pin.host,
+            url: pin.url,
+            title: pin.title,
+            icon: None,
+            pinned: true,
+        })
+        .collect();
+    excluded.extend(sites.iter().map(|site| site.host.clone()));
+    sites.extend(top_sites(store, &excluded, SITE_LIMIT - sites.len(), now)?);
+    Ok(sites)
+}
+
+fn pin_site(store: &SessionStore, host: &str, now: i64) -> AppResult {
+    let mut pinned = pinned_sites(store)?;
+    if !pinned.iter().any(|pin| pin.host == host) {
+        if pinned.len() >= SITE_LIMIT {
+            return Err("You can pin up to 14 sites.".into());
+        }
+        let Some(site) = sites(store, now)?
+            .into_iter()
+            .find(|site| site.host == host)
+        else {
+            return Ok(());
+        };
+        pinned.push(Pinned {
+            host: site.host,
+            url: site.url,
+            title: site.title,
+        });
+        save(store, PINNED, &pinned)?;
+    }
+    unhide_site(store, host)
+}
+
+fn unpin_site(store: &SessionStore, host: &str) -> AppResult {
+    let mut pinned = pinned_sites(store)?;
+    let before = pinned.len();
+    pinned.retain(|pin| pin.host != host);
+    if pinned.len() != before {
+        save(store, PINNED, &pinned)?;
+    }
+    Ok(())
+}
+
+fn unhide_site(store: &SessionStore, host: &str) -> AppResult {
+    let mut hidden = hidden_hosts(store)?;
+    let before = hidden.len();
+    hidden.retain(|entry| entry != host);
+    if hidden.len() != before {
+        save(store, HIDDEN, &hidden)?;
+    }
+    Ok(())
+}
+
+fn hide_site(store: &SessionStore, host: &str, now: i64) -> AppResult {
+    if sites(store, now)?.iter().any(|site| site.host == host) {
+        let mut hidden = hidden_hosts(store)?;
+        if !hidden.iter().any(|entry| entry == host) {
+            hidden.push(host.to_owned());
+            save(store, HIDDEN, &hidden)?;
+        }
+        unpin_site(store, host)?;
+    }
+    Ok(())
 }
 
 impl Browser {
@@ -86,34 +195,41 @@ impl Browser {
         if self.persist.is_private() {
             return Ok(Some(match request {
                 NewTabRequest::Sites => json!([]),
-                NewTabRequest::Hide { .. } => Value::Null,
+                _ => Value::Null,
             }));
         }
-        let mut hidden = hidden_hosts(&self.store)?;
-        if let NewTabRequest::Hide { host } = request {
-            if !hidden.contains(&host)
-                && top_sites(&self.store, &hidden, unix_now())?
-                    .iter()
-                    .any(|site| site.host == host)
-            {
-                hidden.push(host);
-                self.store
-                    .set_pref(HIDDEN, &serde_json::to_string(&hidden)?)?;
+        let now = unix_now();
+        match request {
+            NewTabRequest::Sites => {
+                let mut sites = sites(&self.store, now)?;
+                for site in &mut sites {
+                    site.icon = self.tile_icon(&site.host)?;
+                }
+                return Ok(Some(serde_json::to_value(sites)?));
             }
-            self.notify_pages(window, super::pages::PageData::NewTab)?;
-            return Ok(Some(Value::Null));
+            NewTabRequest::Hide { host } => hide_site(&self.store, &host, now)?,
+            NewTabRequest::Pin { host } => pin_site(&self.store, &host, now)?,
+            NewTabRequest::Unpin { host } => unpin_site(&self.store, &host)?,
+            NewTabRequest::Unhide { host } => unhide_site(&self.store, &host)?,
         }
-        let mut sites = top_sites(&self.store, &hidden, unix_now())?;
-        for site in &mut sites {
-            site.icon = self.tile_icon(&site.host)?;
-        }
-        Ok(Some(serde_json::to_value(sites)?))
+        self.notify_pages(window, super::pages::PageData::NewTab)?;
+        Ok(Some(Value::Null))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hosts(sites: &[Site]) -> Vec<&str> {
+        sites.iter().map(|site| site.host.as_str()).collect()
+    }
+
+    fn visit(store: &SessionStore, host: &str, time: i64) {
+        store
+            .record_visit(&format!("https://{host}/"), host, time)
+            .unwrap();
+    }
 
     #[test]
     fn top_sites_group_history_and_skip_hidden_hosts() {
@@ -128,15 +244,149 @@ mod tests {
             store.record_visit(url, title, time).unwrap();
         }
         store.set_pref(HIDDEN, r#"["hidden.example"]"#).unwrap();
-        let sites = top_sites(&store, &hidden_hosts(&store).unwrap(), 70).unwrap();
-        assert_eq!(
-            sites
-                .iter()
-                .map(|site| site.host.as_str())
-                .collect::<Vec<_>>(),
-            ["a.example", "b.example"]
-        );
+        let sites = top_sites(&store, &hidden_hosts(&store).unwrap(), SITE_LIMIT, 70).unwrap();
+        assert_eq!(hosts(&sites), ["a.example", "b.example"]);
         assert_eq!(sites[0].url, "https://a.example/first");
         assert_eq!(sites[0].title, "A");
+        assert!(sites.iter().all(|site| !site.pinned));
+    }
+
+    #[test]
+    fn favorites_come_first_in_pin_order_then_recent() {
+        let store = SessionStore::open_in_memory().unwrap();
+        for (i, host) in ["a.example", "b.example", "c.example", "d.example"]
+            .into_iter()
+            .enumerate()
+        {
+            visit(&store, host, 10 + i as i64);
+        }
+        let before = sites(&store, 100).unwrap();
+        assert_eq!(before.len(), 4);
+        pin_site(&store, "b.example", 100).unwrap();
+        pin_site(&store, "d.example", 100).unwrap();
+        let list = sites(&store, 100).unwrap();
+        assert_eq!(&hosts(&list)[..2], ["b.example", "d.example"]);
+        assert_eq!(list.len(), 4);
+        assert_eq!(
+            list.iter().map(|site| site.pinned).collect::<Vec<_>>(),
+            [true, true, false, false]
+        );
+        // Pinning twice keeps one entry in place.
+        pin_site(&store, "b.example", 100).unwrap();
+        assert_eq!(pinned_sites(&store).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_set_is_capped_at_fourteen_with_favorites_first() {
+        let store = SessionStore::open_in_memory().unwrap();
+        for i in 0..20 {
+            visit(&store, &format!("s{i}.example"), 10 + i);
+        }
+        assert_eq!(sites(&store, 100).unwrap().len(), SITE_LIMIT);
+        let listed = sites(&store, 100).unwrap();
+        let picks: Vec<String> = listed[6..13].iter().map(|s| s.host.clone()).collect();
+        for host in &picks {
+            pin_site(&store, host, 100).unwrap();
+        }
+        let list = sites(&store, 100).unwrap();
+        assert_eq!(list.len(), SITE_LIMIT);
+        assert_eq!(list.iter().filter(|site| site.pinned).count(), 7);
+        assert!(list[..7].iter().all(|site| site.pinned));
+        assert_eq!(list[0].host, picks[0]);
+    }
+
+    #[test]
+    fn the_fifteenth_pin_is_an_error() {
+        let store = SessionStore::open_in_memory().unwrap();
+        for i in 0..16 {
+            visit(&store, &format!("s{i}.example"), 10 + i);
+        }
+        let mut pinned = 0;
+        while pinned < SITE_LIMIT {
+            // Always pin from what the page currently shows.
+            let next = sites(&store, 100)
+                .unwrap()
+                .into_iter()
+                .find(|site| !site.pinned)
+                .unwrap();
+            pin_site(&store, &next.host, 100).unwrap();
+            pinned += 1;
+        }
+        assert_eq!(pinned_sites(&store).unwrap().len(), SITE_LIMIT);
+        let error = pin_site(&store, "s0.example", 100).unwrap_err();
+        assert_eq!(error.to_string(), "You can pin up to 14 sites.");
+        assert_eq!(pinned_sites(&store).unwrap().len(), SITE_LIMIT);
+        // Re-pinning an existing favorite is fine.
+        let first = pinned_sites(&store).unwrap().remove(0).host;
+        pin_site(&store, &first, 100).unwrap();
+    }
+
+    #[test]
+    fn pin_un_hides_and_hide_unpins_and_unhide_restores() {
+        let store = SessionStore::open_in_memory().unwrap();
+        visit(&store, "a.example", 10);
+        visit(&store, "b.example", 20);
+        pin_site(&store, "a.example", 100).unwrap();
+        // Hide a favorite: gone from the page and from the favorites.
+        hide_site(&store, "a.example", 100).unwrap();
+        assert_eq!(hosts(&sites(&store, 100).unwrap()), ["b.example"]);
+        assert!(pinned_sites(&store).unwrap().is_empty());
+        assert_eq!(hidden_hosts(&store).unwrap(), ["a.example"]);
+        // Hiding again does not duplicate.
+        hide_site(&store, "a.example", 100).unwrap();
+        assert_eq!(hidden_hosts(&store).unwrap().len(), 1);
+        // Undo.
+        unhide_site(&store, "a.example").unwrap();
+        assert_eq!(
+            hosts(&sites(&store, 100).unwrap()),
+            ["b.example", "a.example"]
+        );
+        // Pinning clears a leftover hidden entry (a hand-edited pref).
+        store.set_pref(HIDDEN, r#"["a.example"]"#).unwrap();
+        store
+            .set_pref(
+                PINNED,
+                r#"[{"host":"a.example","url":"https://a.example/","title":"a"}]"#,
+            )
+            .unwrap();
+        pin_site(&store, "a.example", 100).unwrap();
+        assert!(hidden_hosts(&store).unwrap().is_empty());
+        // Unpin and unhide are idempotent.
+        unpin_site(&store, "nope.example").unwrap();
+        ununhide(&store);
+    }
+
+    fn ununhide(store: &SessionStore) {
+        unhide_site(store, "nope.example").unwrap();
+        unpin_site(store, "a.example").unwrap();
+        unpin_site(store, "a.example").unwrap();
+        assert!(pinned_sites(store).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pinning_an_unknown_host_is_a_no_op() {
+        let store = SessionStore::open_in_memory().unwrap();
+        visit(&store, "a.example", 10);
+        pin_site(&store, "nope.example", 100).unwrap();
+        hide_site(&store, "nope.example", 100).unwrap();
+        assert!(pinned_sites(&store).unwrap().is_empty());
+        assert!(hidden_hosts(&store).unwrap().is_empty());
+        assert_eq!(store.pref(PINNED).unwrap(), None);
+    }
+
+    #[test]
+    fn favorites_survive_cleared_history() {
+        let store = SessionStore::open_in_memory().unwrap();
+        store
+            .record_visit("https://a.example/page", "Site A", 10)
+            .unwrap();
+        visit(&store, "b.example", 20);
+        pin_site(&store, "a.example", 100).unwrap();
+        store.clear_history(None).unwrap();
+        let list = sites(&store, 100).unwrap();
+        assert_eq!(hosts(&list), ["a.example"]);
+        assert_eq!(list[0].url, "https://a.example/page");
+        assert_eq!(list[0].title, "Site A");
+        assert!(list[0].pinned);
     }
 }

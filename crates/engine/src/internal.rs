@@ -55,7 +55,7 @@ pub(crate) fn configure<'a>(
 }
 
 /// HTML pages get `data-theme` stamped on `<html>` so the first paint already
-/// uses the active theme (v0.1.7).
+/// uses the active theme (v0.1.7); v0.1.8 adds `data-motion` (Animated new tab).
 fn themed(mime: &'static str, body: &'static [u8]) -> Cow<'static, [u8]> {
     const OPEN: &str = "<html lang=\"en\">";
     let Ok(text) = std::str::from_utf8(body) else {
@@ -65,8 +65,9 @@ fn themed(mime: &'static str, body: &'static [u8]) -> Cow<'static, [u8]> {
         return Cow::Borrowed(body);
     }
     let tag = format!(
-        "<html lang=\"en\" data-theme=\"{}\">",
-        crate::theme::active().key()
+        "<html lang=\"en\" data-theme=\"{}\" data-motion=\"{}\">",
+        crate::theme::active().key(),
+        if crate::theme::motion() { "on" } else { "off" }
     );
     Cow::Owned(text.replacen(OPEN, &tag, 1).into_bytes())
 }
@@ -378,6 +379,8 @@ pub(crate) fn clear_profile_data(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     #[test]
@@ -476,7 +479,7 @@ mod tests {
         crate::theme::set(manul_theme::ThemeId::Cottage);
         let page = get("/settings");
         let html = std::str::from_utf8(page.body()).unwrap();
-        assert!(html.contains("<html lang=\"en\" data-theme=\"cottage\">"));
+        assert!(html.contains("<html lang=\"en\" data-theme=\"cottage\" data-motion=\"on\">"));
         assert_eq!(
             get("/mark.svg").body().as_ref(),
             manul_theme::ThemeId::Cottage.tokens().mark
@@ -485,7 +488,24 @@ mod tests {
         assert!(
             std::str::from_utf8(get("/newtab").body())
                 .unwrap()
-                .contains("data-theme=\"manul\"")
+                .contains("data-theme=\"manul\" data-motion=\"on\"")
+        );
+        // v0.1.8: the Animated new tab flag. Same test: it owns the process-wide state.
+        assert!(crate::theme::motion());
+        crate::theme::set_motion(false);
+        for path in ["/newtab", "/settings"] {
+            assert!(
+                std::str::from_utf8(get(path).body())
+                    .unwrap()
+                    .contains("data-theme=\"manul\" data-motion=\"off\""),
+                "{path}"
+            );
+        }
+        crate::theme::set_motion(true);
+        assert!(
+            std::str::from_utf8(get("/newtab").body())
+                .unwrap()
+                .contains("data-motion=\"on\"")
         );
     }
 
@@ -521,6 +541,265 @@ mod tests {
                 );
             }
         }
+    }
+
+    // ---- v0.1.8 new-tab motion and literal guards (hand-rolled CSS scan) ----
+
+    fn css_text(path: &str) -> String {
+        let (_, body) = asset(path).unwrap_or_else(|| panic!("{path} is not served"));
+        strip_comments(std::str::from_utf8(body).unwrap())
+    }
+
+    fn strip_comments(css: &str) -> String {
+        let mut out = String::with_capacity(css.len());
+        let mut rest = css;
+        while let Some(start) = rest.find("/*") {
+            out.push_str(&rest[..start]);
+            rest = rest[start..]
+                .find("*/")
+                .map_or("", |end| &rest[start + end + 2..]);
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// Splits at top-level `sep` (outside parentheses and quotes).
+    fn split_top(text: &str, sep: impl Fn(char) -> bool) -> Vec<&str> {
+        let (mut parts, mut depth, mut quote, mut from) = (Vec::new(), 0usize, None, 0);
+        for (i, ch) in text.char_indices() {
+            match (quote, ch) {
+                (Some(q), c) if c == q => quote = None,
+                (Some(_), _) => {}
+                (None, '"' | '\'') => quote = Some(ch),
+                (None, '(') => depth += 1,
+                (None, ')') => depth = depth.saturating_sub(1),
+                (None, c) if depth == 0 && sep(c) => {
+                    parts.push(&text[from..i]);
+                    from = i + c.len_utf8();
+                }
+                _ => {}
+            }
+        }
+        parts.push(&text[from..]);
+        parts
+    }
+
+    /// Every `(property, value, enclosing @keyframes prelude)` declaration.
+    /// A segment ending in `{` is a selector or at-rule prelude, not a
+    /// declaration. `!important` is dropped from values.
+    fn declarations(css: &str) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        let mut stack: Vec<String> = Vec::new();
+        let (mut depth, mut quote, mut from) = (0usize, None, 0);
+        for (i, ch) in css.char_indices() {
+            match (quote, ch) {
+                (Some(q), c) if c == q => quote = None,
+                (Some(_), _) => {}
+                (None, '"' | '\'') => quote = Some(ch),
+                (None, '(') => depth += 1,
+                (None, ')') => depth = depth.saturating_sub(1),
+                (None, '{') if depth == 0 => {
+                    stack.push(css[from..i].trim().to_owned());
+                    from = i + 1;
+                }
+                (None, ';' | '}') if depth == 0 => {
+                    if let Some((prop, value)) = css[from..i].split_once(':') {
+                        let inside = stack
+                            .iter()
+                            .find(|s| s.starts_with("@keyframes"))
+                            .cloned()
+                            .unwrap_or_default();
+                        out.push((
+                            prop.trim().to_ascii_lowercase(),
+                            value.replace("!important", "").trim().to_ascii_lowercase(),
+                            inside,
+                        ));
+                    }
+                    if ch == '}' {
+                        stack.pop();
+                    }
+                    from = i + 1;
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn duration_ms(token: &str) -> Option<f64> {
+        let scaled =
+            |unit: &str, k: f64| token.strip_suffix(unit)?.parse::<f64>().ok().map(|v| v * k);
+        scaled("ms", 1.0).or_else(|| scaled("s", 1000.0))
+    }
+
+    const TRANSITION_PROPS: [&str; 8] = [
+        "transform",
+        "translate",
+        "rotate",
+        "scale",
+        "opacity",
+        "color",
+        "background-color",
+        "border-color",
+    ];
+
+    fn check_motion(path: &str, css: &str) -> Vec<String> {
+        let mut fails = Vec::new();
+        for (prop, value, inside) in declarations(css) {
+            if inside.starts_with("@keyframes") {
+                if !["transform", "translate", "rotate", "scale", "opacity"]
+                    .contains(&prop.as_str())
+                {
+                    fails.push(format!("{path}: {inside} animates {prop}"));
+                }
+                continue;
+            }
+            match prop.as_str() {
+                "transition" => {
+                    for item in split_top(&value, |c| c == ',') {
+                        let tokens = split_top(item.trim(), char::is_whitespace);
+                        if tokens.first() == Some(&"none") {
+                            continue;
+                        }
+                        match tokens.first() {
+                            Some(name) if TRANSITION_PROPS.contains(name) => {}
+                            other => fails.push(format!("{path}: transition property {other:?}")),
+                        }
+                        // The first time is the duration; a second one is a delay.
+                        match tokens.iter().find_map(|t| duration_ms(t)) {
+                            Some(ms) if ms <= 450.0 => {}
+                            other => {
+                                fails.push(format!(
+                                    "{path}: transition duration {other:?}: {value}"
+                                ));
+                            }
+                        }
+                    }
+                }
+                "transition-property" => {
+                    for name in split_top(&value, |c| c == ',').iter().map(|n| n.trim()) {
+                        if name != "none" && !TRANSITION_PROPS.contains(&name) {
+                            fails.push(format!("{path}: transition-property {name}"));
+                        }
+                    }
+                }
+                "transition-duration" => {
+                    for time in split_top(&value, |c| c == ',').iter().map(|n| n.trim()) {
+                        match duration_ms(time) {
+                            Some(ms) if ms <= 450.0 => {}
+                            other => fails.push(format!("{path}: transition-duration {other:?}")),
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        fails
+    }
+
+    /// v0.1.8 spec section 5: keyframes move only transform/opacity, transitions
+    /// fade only a short whitelist, and endless loops live on the new tab only.
+    #[test]
+    fn newtab_motion_is_confined_to_cheap_properties() {
+        let mut fails = Vec::new();
+        for path in ["/newtab.css", "/newtab-themes.css"] {
+            fails.extend(check_motion(path, &css_text(path)));
+        }
+        // The checker itself rejects what it should.
+        assert_eq!(
+            check_motion(
+                "t",
+                "@keyframes a { from { width: 1px } to { transform: none } } \
+                 .x { transition: all 100ms } .y { transition: opacity 500ms } \
+                 .z { transition: transform 100ms, filter 100ms } \
+                 .w { transition: none !important; transition-property: opacity, color }"
+            )
+            .len(),
+            4
+        );
+
+        let sheets = [
+            "/theme.css",
+            "/theme-extras.css",
+            "/pages.css",
+            "/bookmarks.css",
+            "/history.css",
+            "/privacy.css",
+            "/private.css",
+            "/passwords.css",
+            "/scripts.css",
+            "/dashboard.css",
+            "/newtab.css",
+            "/newtab-themes.css",
+            "/settings.css",
+        ];
+        for path in sheets {
+            let css = css_text(path);
+            for (index, line) in css.lines().enumerate() {
+                if !line.contains("infinite") {
+                    continue;
+                }
+                let allowed = matches!(path, "/newtab.css" | "/newtab-themes.css")
+                    || (path == "/settings.css" && line.contains(".spin"));
+                if !allowed {
+                    fails.push(format!("{path}:{} has an endless loop: {line}", index + 1));
+                }
+            }
+        }
+
+        let themes = css_text("/newtab-themes.css");
+        if !themes.contains("prefers-reduced-motion") {
+            fails.push("/newtab-themes.css has no prefers-reduced-motion block".into());
+        }
+        let compact: String = themes
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '"')
+            .collect();
+        if !compact.contains("data-motion=off") {
+            fails.push("/newtab-themes.css has no data-motion=off rule".into());
+        }
+        assert!(fails.is_empty(), "{fails:#?}");
+    }
+
+    /// Hex colors in `css` (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, and `%23`
+    /// in data URIs) as lowercase `rrggbb`.
+    fn hex_colors(css: &str) -> Vec<String> {
+        let css = css.to_ascii_lowercase();
+        let mut out = Vec::new();
+        for (marker, width) in [("#", 1), ("%23", 3)] {
+            for (at, _) in css.match_indices(marker) {
+                let run: String = css[at + width..]
+                    .chars()
+                    .take_while(char::is_ascii_hexdigit)
+                    .collect();
+                match run.len() {
+                    3 | 4 => out.push(run.chars().take(3).flat_map(|c| [c, c]).collect()),
+                    6 | 8 => out.push(run[..6].to_owned()),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// v0.1.8: the new-tab theme sheet may use a literal only if a token or
+    /// the structural sheet already carries it, or it is in the reviewed list
+    /// (Old-School desktop, Sci-Fi cyan, Cottage scene).
+    #[test]
+    fn newtab_themes_literals_are_allowlisted() {
+        const EXTRA: [&str; 16] = [
+            "008080", "ffffff", "000000", "00e5ff", "28406e", "b9c79f", "a3b585", "8a9a72",
+            "c0603c", "f1c18e", "fbf6e9", "f3e9d2", "e8dabb", "f9d3df", "ead9ff", "6a49c8",
+        ];
+        let mut known: HashSet<String> = hex_colors(&manul_theme::css()).into_iter().collect();
+        known.extend(hex_colors(manul_theme::structural_css()));
+        known.extend(EXTRA.iter().map(|c| (*c).to_owned()));
+        assert_eq!(hex_colors("a#abc b%23AABBCC"), ["aabbcc", "aabbcc"]);
+        let unknown: Vec<_> = hex_colors(&css_text("/newtab-themes.css"))
+            .into_iter()
+            .filter(|color| !known.contains(color))
+            .collect();
+        assert!(unknown.is_empty(), "unlisted literals: {unknown:?}");
     }
 
     #[test]
