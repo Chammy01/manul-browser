@@ -14,13 +14,15 @@
   <script defer src="/newtab.js"></script>
 </head>
 <body data-page="newtab">
+<div class="ntp-ambient" id="ambient" aria-hidden="true"></div>
 <main class="ntp">
-  <div class="ntp-frame" aria-hidden="true"></div>
   <img class="ntp-mark" data-theme-mark src="/mark.svg" width="96" height="64" alt="Manul">
-  <div class="sites-view" id="sitesView"><div class="sites-track" id="sites"></div></div>
+  <div class="apps" id="apps" role="list" aria-label="Favorites and recent sites" data-layout="row" hidden></div>
   <div class="dots" id="dots" hidden role="group" aria-label="Top sites pages"></div>
-  <p class="ntp-empty" id="ntpEmpty" hidden>Sites you visit often will appear here.</p>
+  <p class="ntp-empty" id="ntpEmpty" hidden>Sites you visit often will appear here. Right-click one to pin it.</p>
 </main>
+<div class="ctx" id="ctx" role="menu" hidden></div>
+<div class="ntp-toast" id="ntpToast" role="status" aria-live="polite"></div>
 <div class="toast" id="toast" role="status" aria-live="polite">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path class="toast-check" d="M5 12l5 5L20 7"/>

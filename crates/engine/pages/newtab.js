@@ -1,24 +1,73 @@
 'use strict';
 
-// Up to 7 tiles per page; fewer when the window is too narrow for 7 (80px each).
-const fitPageSize = () => Math.max(3, Math.min(7, Math.floor((innerWidth - 24 + 8) / 80)));
-let pageSize = fitPageSize();
-const track = byId('sites');
-const dots = byId('dots');
-const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-let sites = [];
-let activePage = 0;
-let lastWheel = -Infinity;
-let loading = 0;
-let hiding = false;
+// manul://newtab (v0.1.8): per-theme presentation of Favorites and Recent sites,
+// one keyboard model, an in-page context menu and an ambient background layer.
+// Spec: docs/v0.1.8-spec.md sections 3-7. Layout and loops live in CSS; this file
+// builds the DOM, owns focus and handles the (rAF-throttled) gallery tilt.
 
-function setPage(index) {
-  const pages = [...track.children];
-  if (index < 0 || index >= pages.length) return;
-  activePage = index;
-  track.style.transform = `translateX(-${index * 100}%)`;
-  pages.forEach((page, i) => { page.inert = i !== index; });
-  [...dots.children].forEach((dot, i) => dot.setAttribute('aria-current', i === index));
+const html = document.documentElement;
+const apps = byId('apps');
+const dots = byId('dots');
+const emptyEl = byId('ntpEmpty');
+const ambientEl = byId('ambient');
+const ctx = byId('ctx');
+const noticeEl = byId('ntpToast');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+
+const ICONS = {
+  pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5M8 3h8l-1 6 3 4H6l3-4z"/></svg>',
+  heart: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 7c-2.5-3.5-8.5-2.2-8.5 2 0 3.5 4.4 6.2 8.5 9.5 4.1-3.3 8.5-6 8.5-9.5 0-4.2-6-5.5-8.5-2z"/></svg>',
+  x: '<svg width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>',
+  open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+  hide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.4 5.2A9.6 9.6 0 0 1 12 5c5 0 9 5 9 7 0 .9-.7 2.2-1.9 3.5M6.2 6.6C4.2 8 3 10.2 3 12c0 2 4 7 9 7 1.6 0 3.1-.5 4.4-1.2"/></svg>',
+  prev: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
+  next: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
+};
+
+// Ambient layers per theme (children of .ntp-ambient). Old-School keeps its still desktop.
+const AMBIENT = {
+  manul: '<i class="amb1"></i><i class="amb2"></i>',
+  glass: '<i class="amb1"></i><i class="amb2"></i><i class="amb3"></i>',
+  kawaii: '<i class="amb1"></i><i class="amb2"></i><i class="amb3"></i><i class="amb4"></i>',
+  scifi: '<i class="amb1"><i class="blip b1"></i><i class="blip b2"></i><i class="blip b3"></i></i><i class="hud"></i>',
+  cottage: '<i class="cloud c1"></i><i class="cloud c2"></i><i class="cloud c3"></i><i class="fly f1"></i><i class="fly f2"></i><i class="fly f3"></i><i class="fly f4"></i><i class="fly f5"></i><i class="fly f6"></i><i class="meadow"></i>',
+  retro: '',
+};
+// Row pitch (tile + gap) per theme, used to fit pages of up to 7 in the window.
+const PITCH = { glass: 92, kawaii: 92, scifi: 94, cottage: 92 };
+
+const IDLE_MS = 120000;
+const UNDO_MS = 5000;
+
+let sites = [];
+let lastJson = '';
+let focusIdx = 0;
+let center = 0;
+let activePage = 0;
+let pageSize = 7;
+let rows = 6;
+let narrow = false;
+let layout = 'row';
+let theme = 'manul';
+let loading = 0;
+let busy = false;
+let menu = null;
+let noticeTimer;
+let blinkTimer;
+let lastWheel = -Infinity;
+let wantHost = null;
+
+const motionOn = () => html.dataset.motion !== 'off' && !reduced.matches;
+const themeKey = () => html.dataset.theme || 'manul';
+const layoutOf = (key) => (key === 'manul' ? 'gallery' : key === 'retro' ? 'desktop' : 'row');
+
+function fitPageSize() {
+  const pitch = PITCH[theme] || 88;
+  const width = Math.min(680, innerWidth - 24);
+  return Math.max(3, Math.min(7, Math.floor((width + 14) / pitch)));
+}
+function fitRows() {
+  return Math.max(3, Math.min(6, Math.floor((innerHeight - 50) / 74)));
 }
 
 function siteColor(hostname) {
@@ -26,119 +75,570 @@ function siteColor(hostname) {
   return `hsl(${hue} 42% 36%)`;
 }
 
-async function hideSite(site, tile) {
-  if (hiding) return;
-  hiding = true;
-  const hadFocus = tile.contains(document.activeElement);
-  try {
-    await request('newtab.hide', { host: site.host });
-    if (!reduced.matches) {
-      await tile.animate(
-        [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.9)' }],
-        { duration: 200, fill: 'forwards', easing: 'ease-out' },
-      ).finished;
-    }
-    await loadSites();
-    if (hadFocus) track.children[activePage]?.querySelector('a')?.focus();
-  } finally {
-    hiding = false;
+const nameOf = (site) => site.title || site.host;
+const openSite = (site, newTab) => run(() => request('navigate', { url: site.url, new_tab: newTab }));
+
+/* ---------- ambient */
+function buildAmbient() {
+  ambientEl.innerHTML = AMBIENT[theme] ?? '';
+}
+
+/* ---------- announcements (role=status), also the Undo toast */
+function notice(message, onUndo) {
+  noticeEl.replaceChildren();
+  const text = document.createElement('span');
+  text.textContent = message;
+  noticeEl.append(text);
+  if (onUndo) {
+    const undo = document.createElement('button');
+    undo.type = 'button';
+    undo.textContent = 'Undo';
+    undo.addEventListener('click', () => {
+      noticeEl.classList.remove('on');
+      clearTimeout(noticeTimer);
+      onUndo();
+    });
+    noticeEl.append(undo);
   }
+  noticeEl.classList.add('on');
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => noticeEl.classList.remove('on'), onUndo ? UNDO_MS : 2600);
+}
+
+/* ---------- DOM */
+function siteEl(site, index) {
+  const name = nameOf(site);
+  const label = `${name}, ${site.host}${site.pinned ? ', Favorite' : ''}`;
+  const el = document.createElement('div');
+  el.className = `site${site.pinned ? ' fav' : ''}`;
+  el.setAttribute('role', 'listitem');
+  el.dataset.i = index;
+  el.innerHTML = `
+    <a class="app" tabindex="-1" aria-label="${esc(label)}">
+      <span class="tile">${site.pinned ? `<span class="pin" aria-hidden="true">${theme === 'kawaii' ? ICONS.heart : ICONS.pin}</span>` : ''}<span class="badge" aria-hidden="true"></span><span class="fx" aria-hidden="true"></span></span>
+      <span class="nm">${esc(name)}</span><span class="host">${esc(site.host)}</span>
+    </a>
+    <button class="hide" type="button" tabindex="-1" title="Hide site" aria-label="Hide ${esc(site.host)}">${ICONS.x}</button>`;
+  const link = el.querySelector('a');
+  link.href = site.url;
+  if (layout !== 'gallery') link.title = name;
+  const icon = el.querySelector('.badge');
+  icon.dataset.faviconHost = site.host;
+  icon.style.background = siteColor(site.host);
+  icon.style.color = '#fff';
+  // The letter matches the label the user sees ("Rust Forum" -> R).
+  icon.textContent = (name.match(/[\p{L}\p{N}]/u)?.[0] || badge(site.host).letter).toUpperCase();
+  if (site.icon?.startsWith('data:image/png;base64,')) {
+    const image = new Image();
+    image.className = 'favicon';
+    image.alt = '';
+    image.src = site.icon;
+    delete icon.dataset.faviconHost;
+    image.decode().then(() => {
+      icon.classList.add('large-icon');
+      icon.style.background = '';
+      icon.replaceChildren(image);
+    }, () => {
+      icon.dataset.faviconHost = site.host;
+      run(() => applyFavicons(el));
+    });
+  }
+  return el;
 }
 
 function renderSites() {
-  track.replaceChildren();
+  closeMenu(false);
+  theme = themeKey();
+  layout = layoutOf(theme);
+  pageSize = fitPageSize();
+  rows = fitRows();
+  narrow = innerWidth < 520;
+  const n = sites.length;
+  focusIdx = Math.max(0, Math.min(focusIdx, n - 1));
+  center = Math.max(0, Math.min(center, n - 1));
+  apps.replaceChildren();
   dots.replaceChildren();
-  byId('ntpEmpty').hidden = sites.length > 0;
-  byId('sitesView').hidden = sites.length === 0;
-  dots.hidden = sites.length <= pageSize;
-  for (let start = 0; start < sites.length; start += pageSize) {
-    const page = document.createElement('div');
-    page.className = 'sites-page';
-    for (const site of sites.slice(start, start + pageSize)) {
-      const name = site.title || site.host;
-      const tile = document.createElement('div');
-      tile.className = 'site';
-      tile.innerHTML = `
-        <a title="${esc(name)}">
-          <span class="tile"><span class="badge" aria-hidden="true"></span></span>
-          <span class="nm">${esc(name)}</span>
-        </a>
-        <button class="hide" type="button" title="Hide site" aria-label="Hide ${esc(site.host)}">
-          <svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-          </svg>
-        </button>`;
-      const link = tile.querySelector('a');
-      link.href = site.url;
-      for (const type of ['click', 'auxclick']) {
-        link.addEventListener(type, (event) => navigate(event, site.url));
-      }
-      const icon = tile.querySelector('.badge');
-      icon.dataset.faviconHost = site.host;
-      icon.style.background = siteColor(site.host);
-      // The letter matches the label the user sees ("Rust Forum" -> R).
-      icon.textContent = (name.match(/[\p{L}\p{N}]/u)?.[0] || badge(site.host).letter).toUpperCase();
-      if (site.icon?.startsWith('data:image/png;base64,')) {
-        const image = new Image();
-        image.className = 'favicon';
-        image.alt = '';
-        image.src = site.icon;
-        delete icon.dataset.faviconHost;
-        image.decode().then(() => {
-          icon.classList.add('large-icon');
-          icon.style.background = '';
-          icon.replaceChildren(image);
-        }, () => {
-          icon.dataset.faviconHost = site.host;
-          run(() => applyFavicons(tile));
-        });
-      }
-      tile.querySelector('button').addEventListener('click', () => run(() => hideSite(site, tile)));
-      page.append(tile);
-    }
-    track.append(page);
-    const dot = document.createElement('button');
-    const index = start / pageSize;
-    dot.type = 'button';
-    dot.setAttribute('aria-label', `Page ${index + 1}`);
-    dot.addEventListener('click', () => setPage(index));
-    dots.append(dot);
+  apps.hidden = n === 0;
+  emptyEl.hidden = n > 0;
+  dots.hidden = true;
+  apps.dataset.layout = layout;
+  delete apps.dataset.mode;
+  if (n) {
+    if (layout === 'row') renderRow();
+    else if (layout === 'gallery') renderGallery();
+    else renderDesktop();
   }
-  activePage = Math.max(0, Math.min(activePage, track.children.length - 1));
-  setPage(activePage);
-  run(() => applyFavicons(track));
+  syncTabStops();
+  run(() => applyFavicons(apps));
 }
 
-async function loadSites() {
+function renderRow() {
+  const track = document.createElement('div');
+  track.className = 'track';
+  const pages = Math.ceil(sites.length / pageSize);
+  activePage = Math.min(Math.floor(focusIdx / pageSize), pages - 1);
+  for (let p = 0; p < pages; p++) {
+    const page = document.createElement('div');
+    page.className = 'page';
+    sites.slice(p * pageSize, (p + 1) * pageSize).forEach((site, k) => page.append(siteEl(site, p * pageSize + k)));
+    track.append(page);
+    const dot = document.createElement('button');
+    dot.type = 'button';
+    dot.setAttribute('aria-label', `Page ${p + 1}`);
+    dot.addEventListener('click', () => { focusIdx = p * pageSize; setPage(p); syncTabStops(); });
+    dots.append(dot);
+  }
+  apps.append(track);
+  dots.hidden = pages < 2;
+  setPage(activePage);
+}
+
+function setPage(index) {
+  const track = apps.querySelector('.track');
+  if (!track || index < 0 || index >= track.children.length) return;
+  activePage = index;
+  track.style.transform = `translateX(-${index * 100}%)`;
+  [...track.children].forEach((page, i) => { page.inert = i !== index; });
+  [...dots.children].forEach((dot, i) => dot.setAttribute('aria-current', i === index));
+}
+
+function renderGallery() {
+  const arc = sites.length <= 3;
+  apps.dataset.mode = arc ? 'arc' : 'carousel';
+  const stage = document.createElement('div');
+  stage.className = 'gallery-stage';
+  sites.forEach((site, i) => stage.append(siteEl(site, i)));
+  if (!arc) {
+    apps.insertAdjacentHTML('beforeend', `<button class="g-arrow prev" type="button" tabindex="-1" aria-label="Previous site">${ICONS.prev}</button><button class="g-arrow next" type="button" tabindex="-1" aria-label="Next site">${ICONS.next}</button>`);
+  }
+  apps.append(stage);
+  if (!arc) {
+    apps.insertAdjacentHTML('beforeend', '<div class="g-caption" aria-hidden="true"><b></b><span></span></div>');
+    sites.forEach((site, i) => {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.setAttribute('aria-label', nameOf(site));
+      dot.addEventListener('click', () => setCenter(i));
+      dots.append(dot);
+    });
+    dots.hidden = false;
+  }
+  placeGallery(false);
+}
+
+function renderDesktop() {
+  apps.style.setProperty('--rows', rows);
+  sites.forEach((site, i) => apps.append(siteEl(site, i)));
+}
+
+/* ---------- gallery geometry (spec 4.1; names stay flat) */
+function placeGallery(animate = true) {
+  const n = sites.length;
+  const arc = n <= 3;
+  const spacing = narrow ? Math.max(120, Math.min(176, (innerWidth - 152) / Math.max(1, n - 1))) : 176;
+  const reach = narrow ? 1 : 3;
+  const side = narrow ? 118 : 150;
+  const step = narrow ? 60 : 86;
+  for (const el of apps.querySelectorAll('.site')) {
+    const i = Number(el.dataset.i);
+    const tile = el.querySelector('.tile');
+    if (!animate) { el.style.transition = 'none'; tile.style.transition = 'none'; }
+    if (arc) {
+      const d = i - (n - 1) / 2;
+      el.style.transform = `translateX(${d * spacing}px)`;
+      tile.style.opacity = 1;
+      tile.style.setProperty('--ry', `${-d * 12}deg`);
+    } else {
+      const d = i - center;
+      const a = Math.abs(d);
+      const s = Math.sign(d);
+      const visible = a <= reach;
+      el.style.transform = `translateX(${d === 0 ? 0 : s * (side + (a - 1) * step)}px) translateZ(${-a * 90}px)`;
+      // Opacity sits on the tile: on a preserve-3d parent it would flatten the scene.
+      tile.style.opacity = visible ? [1, 0.8, 0.55, 0.3][a] : 0;
+      el.style.pointerEvents = visible ? '' : 'none';
+      el.style.zIndex = 10 - a;
+      el.classList.toggle('center', d === 0);
+      tile.style.setProperty('--ry', `${-s * 38}deg`);
+    }
+    if (!animate) requestAnimationFrame(() => { el.style.transition = ''; tile.style.transition = ''; });
+  }
+  if (!arc) {
+    apps.querySelector('.g-arrow.prev').disabled = center === 0;
+    apps.querySelector('.g-arrow.next').disabled = center === n - 1;
+    [...dots.children].forEach((dot, i) => dot.setAttribute('aria-current', i === center));
+  }
+  caption(arc ? focusIdx : center);
+}
+
+function caption(index) {
+  const cap = apps.querySelector('.g-caption');
+  const site = sites[index];
+  if (!cap || !site) return;
+  cap.querySelector('b').textContent = nameOf(site);
+  cap.querySelector('span').textContent = site.host + (site.pinned ? ' · Favorite' : '');
+}
+
+function setCenter(index) {
+  center = focusIdx = Math.max(0, Math.min(sites.length - 1, index));
+  placeGallery();
+  syncTabStops();
+}
+
+/* ---------- focus model (spec 3.2): one tab stop, roving */
+const anchors = () => [...apps.querySelectorAll('.site .app')];
+function syncTabStops() {
+  anchors().forEach((a, i) => { a.tabIndex = i === focusIdx ? 0 : -1; });
+}
+
+function focusSite(index) {
+  if (!sites.length) return;
+  focusIdx = Math.max(0, Math.min(index, sites.length - 1));
+  if (layout === 'row') {
+    const p = Math.floor(focusIdx / pageSize);
+    if (p !== activePage) setPage(p);
+  } else if (layout === 'gallery' && sites.length > 3 && center !== focusIdx) {
+    center = focusIdx;
+    placeGallery();
+  }
+  syncTabStops();
+  anchors()[focusIdx]?.focus({ preventScroll: true });
+}
+
+function targetFor(key) {
+  const n = sites.length;
+  const grid = layout === 'desktop';
+  switch (key) {
+    case 'ArrowRight':
+      if (!grid) return focusIdx + 1;
+      return Math.floor((n - 1) / rows) > Math.floor(focusIdx / rows) ? Math.min(focusIdx + rows, n - 1) : null;
+    case 'ArrowLeft':
+      if (!grid) return focusIdx - 1;
+      return focusIdx >= rows ? focusIdx - rows : null;
+    case 'ArrowDown': return grid ? focusIdx + 1 : null;
+    case 'ArrowUp': return grid ? focusIdx - 1 : null;
+    case 'Home': return 0;
+    case 'End': return n - 1;
+    case 'PageDown': return layout === 'row' ? (Math.floor(focusIdx / pageSize) + 1) * pageSize : focusIdx + 7;
+    case 'PageUp': return layout === 'row' ? (Math.floor(focusIdx / pageSize) - 1) * pageSize : focusIdx - 7;
+    default: return null;
+  }
+}
+
+apps.addEventListener('keydown', (event) => {
+  const app = event.target.closest?.('.app');
+  if (!app || !sites.length) return;
+  const site = sites[focusIdx];
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    openSite(site, event.ctrlKey || event.shiftKey || event.metaKey);
+    return;
+  }
+  if (event.key === 'Delete') { event.preventDefault(); run(() => hideSite(focusIdx)); return; }
+  if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+    event.preventDefault();
+    const rect = app.querySelector('.tile').getBoundingClientRect();
+    openMenu(focusIdx, rect.left + rect.width / 2, rect.bottom);
+    return;
+  }
+  const target = targetFor(event.key);
+  if (target === null) return;
+  event.preventDefault();
+  const n = sites.length;
+  // Page keys at either end stay put rather than jumping to the far side.
+  if ((event.key === 'PageDown' && target >= n && layout === 'row') || (event.key === 'PageUp' && target < 0 && layout === 'row')) return;
+  focusSite(Math.max(0, Math.min(n - 1, target)));
+});
+
+apps.addEventListener('focusin', (event) => {
+  const el = event.target.closest?.('.site');
+  if (!el) return;
+  focusIdx = Number(el.dataset.i);
+  syncTabStops();
+  // Keyboard focus recenters the gallery; a mouse press must not (it would turn the click into "open").
+  if (layout === 'gallery' && sites.length > 3 && event.target.matches(':focus-visible') && center !== focusIdx) {
+    center = focusIdx;
+    placeGallery();
+  }
+  if (layout === 'gallery') caption(sites.length > 3 ? center : focusIdx);
+  if (theme === 'retro') {
+    apps.querySelectorAll('.site.blink').forEach((other) => other.classList.remove('blink'));
+    el.classList.add('blink');
+    clearTimeout(blinkTimer);
+    blinkTimer = setTimeout(() => el.classList.remove('blink'), 5000);
+  }
+});
+
+/* ---------- pointer */
+apps.addEventListener('click', (event) => {
+  const el = event.target.closest('.site');
+  if (!el) return;
+  const index = Number(el.dataset.i);
+  const site = sites[index];
+  if (event.target.closest('.hide')) {
+    event.preventDefault();
+    run(() => hideSite(index));
+    return;
+  }
+  if (event.target.closest('.g-arrow')) return;
+  if (layout === 'gallery' && sites.length > 3 && index !== center) {
+    event.preventDefault();
+    setCenter(index);
+    return;
+  }
+  focusIdx = index;
+  syncTabStops();
+  navigate(event, site.url);
+});
+apps.addEventListener('auxclick', (event) => {
+  const el = event.target.closest('.site');
+  if (el) navigate(event, sites[Number(el.dataset.i)].url);
+});
+apps.addEventListener('contextmenu', (event) => {
+  const el = event.target.closest('.site');
+  if (!el) return;
+  event.preventDefault();
+  focusIdx = Number(el.dataset.i);
+  syncTabStops();
+  openMenu(focusIdx, event.clientX, event.clientY);
+});
+apps.addEventListener('click', (event) => {
+  const arrow = event.target.closest('.g-arrow');
+  if (arrow) setCenter(center + (arrow.classList.contains('next') ? 1 : -1));
+});
+
+apps.addEventListener('wheel', (event) => {
+  if (event.ctrlKey) return;
+  const movement = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+  if (!movement) return;
+  const gallery = layout === 'gallery' && sites.length > 3;
+  const paged = layout === 'row' && sites.length > pageSize;
+  if (!gallery && !paged) return;
+  event.preventDefault();
+  const now = performance.now();
+  if (now - lastWheel < (gallery ? 300 : 350)) return;
+  lastWheel = now;
+  if (gallery) {
+    setCenter(center + Math.sign(movement));
+    return;
+  }
+  const next = activePage + Math.sign(movement);
+  if (next < 0 || next >= Math.ceil(sites.length / pageSize)) return;
+  focusIdx = next * pageSize;
+  setPage(next);
+  syncTabStops();
+}, { passive: false });
+
+// Pointer-following tilt (D18): Manul Dark only, max 8 deg, rAF-throttled, only with motion on.
+let tiltFrame = 0;
+let tiltLast = null;
+function resetTilt(el) {
+  const tile = el?.querySelector('.tile');
+  if (!tile) return;
+  tile.style.setProperty('--tx', '0deg');
+  tile.style.setProperty('--ty', '0deg');
+  tile.style.setProperty('--sx', '0%');
+}
+apps.addEventListener('pointermove', (event) => {
+  if (layout !== 'gallery' || !motionOn()) return;
+  const el = event.target.closest('.site');
+  if (!el) return;
+  tiltLast = { el, x: event.clientX, y: event.clientY };
+  if (tiltFrame) return;
+  tiltFrame = requestAnimationFrame(() => {
+    tiltFrame = 0;
+    if (!tiltLast || !motionOn()) return;
+    const tile = tiltLast.el.querySelector('.tile');
+    const rect = tile.getBoundingClientRect();
+    const nx = Math.max(-0.5, Math.min(0.5, (tiltLast.x - rect.left) / rect.width - 0.5));
+    const ny = Math.max(-0.5, Math.min(0.5, (tiltLast.y - rect.top) / rect.height - 0.5));
+    tile.style.setProperty('--ty', `${(nx * 16).toFixed(2)}deg`);
+    tile.style.setProperty('--tx', `${(-ny * 16).toFixed(2)}deg`);
+    tile.style.setProperty('--sx', `${(nx * 60).toFixed(1)}%`);
+  });
+});
+apps.addEventListener('pointerover', (event) => {
+  if (layout !== 'gallery') return;
+  const el = event.target.closest('.site');
+  if (!el) return;
+  el.classList.add('hot');
+  caption(Number(el.dataset.i));
+});
+apps.addEventListener('pointerout', (event) => {
+  if (layout !== 'gallery') return;
+  const el = event.target.closest('.site');
+  if (!el || el.contains(event.relatedTarget)) return;
+  el.classList.remove('hot');
+  tiltLast = null;
+  resetTilt(el);
+  caption(sites.length > 3 ? center : focusIdx);
+});
+document.addEventListener('manul-motion', () => apps.querySelectorAll('.site').forEach(resetTilt));
+
+/* ---------- context menu (spec 3.3) */
+function openMenu(index, x, y) {
+  const site = sites[index];
+  if (!site) return;
+  closeMenu(false);
+  ctx.setAttribute('aria-label', nameOf(site));
+  ctx.innerHTML = `
+    <button role="menuitem" type="button" data-act="open">${ICONS.open}Open in new tab</button>
+    <button role="menuitem" type="button" data-act="pin">${theme === 'kawaii' ? ICONS.heart : ICONS.pin}${site.pinned ? 'Unpin from Favorites' : 'Pin to Favorites'}</button>
+    <hr role="separator">
+    <button role="menuitem" type="button" data-act="hide">${ICONS.hide}Hide from new tab</button>`;
+  ctx.hidden = false;
+  ctx.style.left = `${Math.max(4, Math.min(x, innerWidth - ctx.offsetWidth - 4))}px`;
+  ctx.style.top = `${Math.max(4, Math.min(y, innerHeight - ctx.offsetHeight - 4))}px`;
+  menu = { index, site, items: [...ctx.querySelectorAll('button')] };
+  menu.items[0].focus();
+}
+
+function closeMenu(refocus) {
+  if (!menu) return;
+  const { index } = menu;
+  menu = null;
+  ctx.hidden = true;
+  if (refocus) { focusIdx = index; syncTabStops(); anchors()[index]?.focus({ preventScroll: true }); }
+}
+
+ctx.addEventListener('keydown', (event) => {
+  if (!menu) return;
+  const { items } = menu;
+  const at = items.indexOf(document.activeElement);
+  if (event.key === 'ArrowDown') items[(at + 1) % items.length].focus();
+  else if (event.key === 'ArrowUp') items[(at + items.length - 1) % items.length].focus();
+  else if (event.key === 'Home') items[0].focus();
+  else if (event.key === 'End') items.at(-1).focus();
+  else if (event.key === 'Escape' || event.key === 'Tab') closeMenu(true);
+  else return;
+  event.preventDefault();
+});
+ctx.addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button || !menu) return;
+  const { index, site } = menu;
+  closeMenu(true);
+  if (button.dataset.act === 'open') openSite(site, true);
+  else if (button.dataset.act === 'pin') run(() => togglePin(site));
+  else if (button.dataset.act === 'hide') run(() => hideSite(index));
+});
+document.addEventListener('pointerdown', (event) => {
+  if (menu && !event.target.closest('#ctx')) closeMenu(true);
+}, true);
+addEventListener('blur', () => closeMenu(false));
+
+/* ---------- favorites, hide, undo */
+async function togglePin(site) {
+  wantHost = site.host;
+  try {
+    await request(site.pinned ? 'newtab.unpin' : 'newtab.pin', { host: site.host });
+  } catch (error) {
+    wantHost = null;
+    throw error;
+  }
+  await loadSites();
+  notice(site.pinned ? `Unpinned ${nameOf(site)}` : `Pinned ${nameOf(site)} to Favorites`);
+}
+
+async function hideSite(index) {
+  const site = sites[index];
+  if (!site || busy) return;
+  busy = true;
+  const hadFocus = apps.contains(document.activeElement);
+  try {
+    await request('newtab.hide', { host: site.host });
+    const app = apps.querySelectorAll('.site .app')[index];
+    if (app && motionOn()) {
+      await app.animate(
+        [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.9)' }],
+        { duration: 160, easing: 'ease-out' },
+      ).finished.catch(() => {});
+    }
+    focusIdx = Math.max(0, Math.min(index, sites.length - 2));
+    center = Math.min(center, focusIdx);
+    await loadSites({ refocus: hadFocus });
+    notice(`Hidden ${site.host}`, () => run(async () => {
+      wantHost = site.host;
+      try {
+        await request('newtab.unhide', { host: site.host });
+      } catch (error) {
+        wantHost = null;
+        throw error;
+      }
+      await loadSites();
+    }));
+  } finally {
+    busy = false;
+  }
+}
+
+/* ---------- data */
+async function loadSites({ refocus = false } = {}) {
   const version = ++loading;
   const data = await request('newtab.sites');
   if (version !== loading) return;
+  const json = JSON.stringify(data);
+  // wantHost (a pin or Undo in flight) is consumed by whichever load renders: the app's own change
+  // notice can start a second load that supersedes the one the action began.
+  const want = wantHost;
+  wantHost = null;
+  const hadFocus = refocus || Boolean(want) || apps.contains(document.activeElement);
+  if (want) {
+    const at = data.findIndex((site) => site.host === want);
+    if (at >= 0) { focusIdx = at; center = at; }
+  }
+  if (json === lastJson && !want) return;
+  lastJson = json;
   sites = data;
   renderSites();
+  if (hadFocus && sites.length) focusSite(focusIdx);
 }
 
-addEventListener('resize', () => {
-  const next = fitPageSize();
-  if (next === pageSize) return;
-  const first = activePage * pageSize;
-  pageSize = next;
+function reflow() {
+  if (fitPageSize() === pageSize && fitRows() === rows && (innerWidth < 520) === narrow) return;
+  const hadFocus = apps.contains(document.activeElement);
   renderSites();
-  setPage(Math.floor(first / pageSize));
+  if (hadFocus && sites.length) focusSite(focusIdx);
+}
+addEventListener('resize', reflow);
+
+document.addEventListener('manul-theme', () => {
+  theme = themeKey();
+  buildAmbient();
+  const hadFocus = apps.contains(document.activeElement);
+  lastJson = '';
+  renderSites();
+  if (hadFocus && sites.length) focusSite(focusIdx);
 });
 
-byId('sitesView').addEventListener('wheel', (event) => {
-  if (sites.length <= pageSize || event.ctrlKey) return;
-  const movement = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-  if (!movement) return;
-  event.preventDefault();
-  const now = performance.now();
-  if (now - lastWheel < 350) return;
-  lastWheel = now;
-  setPage(activePage + Math.sign(movement));
-}, { passive: false });
-
-listeners.add(() => { if (!hiding && document.visibilityState === 'visible') return loadSites(); });
+listeners.add(() => { if (!busy && document.visibilityState === 'visible') return loadSites(); });
 document.addEventListener('visibilitychange', () => {
-  if (!hiding && document.visibilityState === 'visible') run(loadSites);
+  if (!busy && document.visibilityState === 'visible') run(loadSites);
 });
+
+/* ---------- idle pause (D20): after 120 s without input the loops pause */
+let lastInput = performance.now();
+let idleTimer;
+function armIdle(delay) {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    const quiet = performance.now() - lastInput;
+    if (quiet >= IDLE_MS) html.setAttribute('data-idle', '');
+    else armIdle(IDLE_MS - quiet);
+  }, delay);
+}
+function wake() {
+  lastInput = performance.now();
+  if (html.hasAttribute('data-idle')) {
+    html.removeAttribute('data-idle');
+    armIdle(IDLE_MS);
+  }
+}
+for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel']) {
+  addEventListener(type, wake, { passive: true, capture: true });
+}
+armIdle(IDLE_MS);
+
+theme = themeKey();
+buildAmbient();
 run(loadSites);

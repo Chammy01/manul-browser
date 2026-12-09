@@ -1,52 +1,102 @@
 :root {
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { background: var(--bg-window); color: var(--ink-primary); font: 14px/1.5 var(--font-ui); -webkit-font-smoothing: antialiased; }
 ::selection { background: var(--selection); color: var(--on-selection); }
 button, input, select { font: inherit; color: inherit; }
-:focus-visible { outline: 2px solid color-mix(in srgb, var(--brand-blue) 70%, transparent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 svg { display: block; }
 [hidden] { display: none !important; }
-/* Top sites: one row of square tiles, pages of 7, dots below (user ref, 2026-12-07). No stats. */
-.ntp { min-height: 100%; display: flex; flex-direction: column; align-items: center; padding: 72px 28px 40px; }
-.ntp-mark { opacity: .95; }
-.sites-view { margin-top: 36px; width: min(100%, 552px); overflow: hidden; }
-.sites-track { display: flex; transition: transform 320ms var(--ease-out); }
-.sites-page { flex: 0 0 100%; display: flex; justify-content: center; gap: 8px; }
-.site { position: relative; width: 72px; padding: 6px 0 4px; border-radius: calc(10px * var(--round)); display: flex; flex-direction: column; align-items: center; gap: 7px; color: var(--ink-primary); text-decoration: none; transition: transform 200ms var(--ease-out); }
-.site:active { transform: scale(.96); }
-.site .tile { width: 56px; height: 56px; border-radius: calc(12px * var(--round)); display: grid; place-items: center; background: var(--bg-surface); border: 1px solid var(--border-mid); transition: background-color 140ms ease, border-color 140ms ease; }
-.site a:hover .tile, .site a:focus-visible .tile { background: var(--bg-surface-hover); border-color: var(--border-strong); }
-.site .badge > img.favicon {
-  /* Keep intrinsic dimensions when the source is smaller than the slot. */
-  width: auto; height: auto; max-width: 24px; max-height: 24px; image-rendering: auto;
-}
-.site .badge.large-icon { width: 100%; height: 100%; }
-.site .badge.large-icon > img.favicon { max-width: min(40px, 100%); max-height: min(40px, 100%); }
-.site .badge { width: 28px; height: 28px; border-radius: calc(7px * var(--round)); display: grid; place-items: center; font-size: 14px; font-weight: 700; color: var(--ink-display); }
-.site .nm { font-size: 11.5px; font-weight: 600; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.site .hide { position: absolute; top: 0; right: 2px; width: 20px; height: 20px; border-radius: calc(10px * var(--round)); border: 1px solid var(--border-mid); background: var(--bg-window); color: var(--ink-muted); display: grid; place-items: center; opacity: 0; cursor: pointer; transition: opacity 120ms ease, color 120ms ease; }
-.site:hover .hide, .site .hide:focus-visible { opacity: 1; }
-.site .hide:hover { color: var(--ink-display); }
-.dots { margin-top: 14px; display: flex; gap: 6px; height: 8px; }
+
+/* v0.1.8 new tab. Layout and behavior shared by every theme; each theme's own
+   presentation and every loop live in newtab-themes.css. No color literals here. */
+.ntp-ambient { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.ntp-ambient i { position: absolute; display: block; }
+.ntp { position: relative; z-index: 1; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 64px 28px 40px; }
+.ntp-mark { opacity: .95; flex: none; }
+.ntp-empty { margin-top: 36px; font-size: 13px; color: var(--ink-muted); text-align: center; max-width: 46ch; }
+
+.apps { position: relative; margin-top: 30px; outline: none; }
+.site { position: relative; }
+.app { display: flex; flex-direction: column; align-items: center; gap: 7px; max-width: 100%; color: var(--ink-primary); text-decoration: none; outline: none; border-radius: calc(12px * var(--round)); }
+.tile { position: relative; display: grid; place-items: center; width: 56px; height: 56px; background: var(--bg-surface); border: 1px solid var(--border-mid); border-radius: calc(12px * var(--round)); transition: background-color 140ms ease, border-color 140ms ease; }
+.app:is(:hover, :focus-visible) .tile { background: var(--bg-surface-hover); border-color: var(--border-strong); }
+.badge { width: 28px; height: 28px; border-radius: calc(7px * var(--round)); display: grid; place-items: center; font-size: 14px; font-weight: 700; color: var(--ink-display); }
+.badge > img.favicon { width: auto; height: auto; max-width: 24px; max-height: 24px; image-rendering: auto; }
+.badge.large-icon { width: 100%; height: 100%; }
+.badge.large-icon > img.favicon { max-width: min(40px, 100%); max-height: min(40px, 100%); }
+.nm { font-size: 11.5px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-primary); }
+.host { display: none; }
+.pin { position: absolute; top: -7px; left: -7px; z-index: 2; width: 19px; height: 19px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-surface); border: 1px solid var(--border-strong); color: var(--brand-teal); }
+.pin svg { width: 11px; height: 11px; }
+.hide { position: absolute; top: -6px; right: 2px; z-index: 3; width: 20px; height: 20px; border-radius: calc(10px * var(--round)); border: 1px solid var(--border-mid); background: var(--bg-window); color: var(--ink-muted); display: grid; place-items: center; opacity: 0; cursor: pointer; transition: opacity 120ms ease, color 120ms ease; }
+.site:hover .hide, .hide:focus-visible { opacity: 1; }
+.hide:hover { color: var(--ink-display); }
+.app:focus-visible .tile { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.fx { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; }
+
+/* Paged row (Glass, Kawaii, Sci-Fi, Cottage): pages of up to 7, dots below. */
+.apps[data-layout=row] { width: min(100%, 680px); overflow: hidden; padding: 14px 0 18px; margin-top: 22px; }
+.track { display: flex; transition: transform 320ms var(--ease-out); }
+.page { flex: 0 0 100%; display: flex; justify-content: center; gap: 10px; padding-inline: 8px; }
+.page .site { flex: 0 1 78px; min-width: 0; }
+.dots { margin-top: 8px; display: flex; gap: 6px; height: 8px; justify-content: center; }
 .dots button { width: 8px; height: 8px; padding: 0; border: 0; border-radius: calc(4px * var(--round)); background: var(--ink-dim); cursor: pointer; transition: transform 220ms var(--ease-out), background-color 160ms ease; }
-/* v0.1.8: the active dot widens with transform (was width, a layout property). */
-.dots button[aria-current="true"] { transform: scaleX(2.25); margin: 0 5px; background: var(--ink-secondary); }
-.ntp-empty { margin-top: 36px; font-size: 12.5px; color: var(--ink-muted); text-align: center; max-width: 44ch; }
-.site { flex: 0 1 72px; min-width: 0; }
-.site a { display: flex; flex-direction: column; align-items: center; gap: 7px; max-width: 100%; color: inherit; text-decoration: none; border-radius: calc(12px * var(--round)); }
-.site .nm { max-width: 100%; }
-.site .tile { width: min(56px, 100%); aspect-ratio: 1; height: auto; }
-.site a { width: 100%; }
-.site .hide { z-index: 1; }
-.site .hide svg { display: block; }
+/* The active dot widens with transform (not width, a layout property). */
+.dots button[aria-current="true"] { transform: scaleX(2.2); margin: 0 5px; background: var(--ink-secondary); }
+
+/* Old-School desktop grid: column-major, every site visible, no paging. */
+.apps[data-layout=desktop] { margin-top: 0; display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 6), 72px); grid-auto-columns: 78px; gap: 2px 6px; justify-content: start; }
+
+/* Manul Dark gallery: 3D coverflow. Names stay flat on the caption below. */
+.apps[data-layout=gallery] { width: 100%; height: 236px; margin-top: 22px; perspective: 1100px; perspective-origin: 50% 40%; overflow-x: clip; }
+.gallery-stage { position: absolute; inset: 0; transform-style: preserve-3d; }
+[data-layout=gallery] .site { position: absolute; left: 50%; top: 8px; width: 128px; margin-left: -64px; transform-style: preserve-3d; transition: transform 420ms var(--ease-out); }
+[data-layout=gallery] .app { gap: 10px; transform-style: preserve-3d; }
+[data-layout=gallery] .tile { width: 128px; height: 156px; border-radius: 16px; --tx: 0deg; --ty: 0deg; --ry: 0deg; background: linear-gradient(160deg, color-mix(in srgb, var(--bg-surface-hover) 85%, transparent), var(--bg-surface) 60%); transform: rotateY(var(--ry)) rotateX(var(--tx)) rotateY(var(--ty)); transition: transform 420ms var(--ease-out), opacity 420ms var(--ease-out), border-color 160ms ease; }
+[data-layout=gallery] .badge { width: 60px; height: 60px; border-radius: 15px; font-size: 27px; }
+[data-layout=gallery] .badge.large-icon > img.favicon { max-width: 48px; max-height: 48px; }
+[data-layout=gallery] .badge:not(.large-icon) > img.favicon { max-width: 44px; max-height: 44px; }
+[data-layout=gallery] .nm { display: none; }
+[data-layout=gallery][data-mode=arc] .nm { display: block; margin-top: 40px; font-size: 12.5px; max-width: 128px; color: var(--ink-display); }
+[data-layout=gallery] .pin { top: 9px; left: 9px; }
+[data-layout=gallery] .hide { top: 6px; right: 6px; }
+.g-caption { position: absolute; left: 0; right: 0; top: calc(100% - 4px); text-align: center; pointer-events: none; transition: opacity 160ms ease; }
+.g-caption b { display: block; font-size: 15px; font-weight: 650; color: var(--ink-display); letter-spacing: -.005em; }
+.g-caption span { font-size: 12px; color: var(--ink-muted); }
+.g-arrow { position: absolute; top: 69px; z-index: 5; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border-mid); background: color-mix(in srgb, var(--bg-surface) 85%, transparent); color: var(--ink-display); display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity 160ms ease; }
+.g-arrow.prev { left: max(8px, calc(50% - 380px)); }
+.g-arrow.next { right: max(8px, calc(50% - 380px)); }
+.apps:is(:hover, :focus-within) .g-arrow { opacity: 1; }
+.g-arrow[disabled] { opacity: 0 !important; pointer-events: none; }
+.g-arrow:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; opacity: 1; }
+
+/* In-page context menu (spec 3.3). */
+.ctx { position: fixed; z-index: 20; min-width: 196px; padding: 5px; background: linear-gradient(var(--popup-top), var(--popup-bottom)); border: 1px solid var(--popup-border); border-radius: var(--r-popup, 12px); box-shadow: 0 12px 32px color-mix(in srgb, var(--shadow-base) 28%, transparent); font-size: 13px; }
+.ctx button { display: flex; width: 100%; align-items: center; gap: 9px; border: 0; background: transparent; color: var(--ink-primary); padding: 6px 10px; border-radius: calc(7px * var(--round)); cursor: pointer; text-align: left; font: inherit; }
+.ctx button svg { width: 14px; height: 14px; color: var(--ink-muted); flex: none; }
+.ctx button:is(:hover, :focus) { background: var(--menu-row-selected); color: var(--on-row-selected); outline: none; }
+.ctx button:is(:hover, :focus) svg { color: currentColor; }
+.ctx hr { border: 0; border-top: 1px solid var(--border-subtle); margin: 4px 6px; }
+
+/* Hide/pin notice with Undo (role=status). */
+.ntp-toast { position: fixed; left: 50%; bottom: 22px; z-index: 30; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); padding: 8px 10px 8px 14px; background: var(--popup-top); border: 1px solid var(--popup-border); border-radius: calc(10px * var(--round)); color: var(--ink-primary); font-size: 13px; box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow-base) 25%, transparent); opacity: 0; visibility: hidden; transform: translate(-50%, 8px); transition: opacity 160ms ease, transform 200ms var(--ease-out); pointer-events: none; }
+.ntp-toast.on { opacity: 1; visibility: visible; transform: translate(-50%, 0); pointer-events: auto; }
+.ntp-toast span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ntp-toast button { flex: none; border: 1px solid var(--border-strong); background: transparent; color: var(--brand-teal); font: 600 12.5px var(--font-ui); padding: 3px 10px; border-radius: calc(6px * var(--round)); cursor: pointer; }
+
 @media (max-width: 520px) {
   .ntp { padding-inline: 12px; }
-  .sites-page { gap: 4px; }
+  .page { gap: 4px; }
   .site .hide { right: 0; }
 }
 
+/* Off switches (D12 rev.): Windows animation effects off, or Animated new tab off.
+   Page and carousel changes become instant; loops stop at the rest frames set in
+   newtab-themes.css. Focus rings, selection and color changes remain. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+:root[data-motion=off] *, :root[data-motion=off] *::before, :root[data-motion=off] *::after { transition: none !important; animation: none !important; }

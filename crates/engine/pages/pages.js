@@ -8,8 +8,9 @@ let requestNumber = 0;
 const documentId = crypto.randomUUID();
 
 bridge?.addEventListener('message', ({ data }) => {
-  if (typeof data.theme === 'string') {
-    applyTheme(data.theme);
+  if (typeof data.theme === 'string' || typeof data.motion === 'boolean') {
+    if (typeof data.theme === 'string') applyTheme(data.theme);
+    if (typeof data.motion === 'boolean') applyMotion(data.motion);
     return;
   }
   if (data.changed === document.body.dataset.page) {
@@ -33,6 +34,13 @@ function applyTheme(key) {
     img.src = '/marks/' + key + '.svg';
   });
   document.dispatchEvent(new CustomEvent('manul-theme', { detail: key }));
+}
+
+// v0.1.8: the Animated new tab setting. The server stamps data-motion; a
+// missing attribute means on.
+function applyMotion(on) {
+  document.documentElement.dataset.motion = on ? 'on' : 'off';
+  document.dispatchEvent(new CustomEvent('manul-motion', { detail: on }));
 }
 
 function request(type, payload, timeoutMs = 60000) {

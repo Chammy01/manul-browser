@@ -10,6 +10,8 @@ const discardAfter = byId('discardAfter');
 const askDownload = byId('askDownload');
 const trustedScriptlets = byId('trustedScriptlets');
 const updateCheck = byId('updateCheck');
+const newtabMotion = byId('newtabMotion');
+const stillQuery = matchMedia('(prefers-reduced-motion: reduce)');
 const updateButton = byId('updateLists');
 const themeRadios = [...document.querySelectorAll('input[name="theme"]')];
 const hosts = {
@@ -190,6 +192,7 @@ function render(next) {
   askDownload.checked = state.askDownload;
   trustedScriptlets.checked = state.trustedScriptlets;
   updateCheck.checked = state.updateCheck;
+  newtabMotion.checked = state.newtabMotion !== false;
   renderUpdate(state.update);
   byId('aboutVersion').textContent = 'Manul ' + state.about.version;
   byId('aboutRuntime').textContent = state.about.runtime || 'Not found';
@@ -337,6 +340,31 @@ document.addEventListener('manul-theme', ({ detail }) => {
   showTheme(detail);
   if (state) state.theme = detail;
 });
+
+// v0.1.8 Animated new tab: optimistic, rolled back if Manul refuses.
+let motionQueue = Promise.resolve();
+newtabMotion.addEventListener('change', () => {
+  const on = newtabMotion.checked;
+  const previous = state ? state.newtabMotion !== false : !on;
+  motionQueue = motionQueue.then(async () => {
+    try {
+      const result = await request('settings.setNewtabMotion', { on });
+      if (state) state.newtabMotion = Boolean(result?.newtabMotion);
+      newtabMotion.checked = state ? state.newtabMotion : on;
+    } catch (error) {
+      newtabMotion.checked = previous;
+      notify(error.message, true);
+    }
+  });
+});
+document.addEventListener('manul-motion', ({ detail }) => {
+  newtabMotion.checked = detail;
+  if (state) state.newtabMotion = detail;
+});
+// The row stays enabled when Windows animation effects are off; it says why the page is still.
+const showStill = () => { byId('newtabMotionStill').hidden = !stillQuery.matches; };
+stillQuery.addEventListener('change', showStill);
+showStill();
 
 listeners.add(load);
 
