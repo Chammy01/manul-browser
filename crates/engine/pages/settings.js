@@ -115,6 +115,49 @@ function renderLists(lists) {
   byId('updateLabel').textContent = updating ? 'Updating…' : 'Update now';
 }
 
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// v0.1.6: installed copies download, verify and restart; others link to the release page.
+function renderUpdate(update) {
+  const install = update.install;
+  const busy = install.state === 'downloading' || install.state === 'restarting';
+  byId('updateRow').hidden = !update.available;
+  byId('updateAvail').textContent = update.available ? `${update.available} is available` : '';
+  const desc = byId('updateDesc');
+  desc.className = 'row-desc';
+  if (!update.canInstall) {
+    desc.textContent = 'Opens the release page in a new tab.';
+  } else if (install.state === 'downloading') {
+    desc.textContent = install.percent == null ? 'Downloading and verifying the update…'
+      : `Downloading and verifying the update… ${install.percent}%`;
+  } else if (install.state === 'restarting') {
+    desc.textContent = 'Verified. Manul is closing to install the update and will reopen.';
+  } else if (install.state === 'failed') {
+    desc.textContent = install.error;
+    desc.classList.add('err');
+  } else {
+    desc.textContent = 'Downloads the installer from GitHub, checks it against the published SHA-256, then restarts Manul to install it.';
+  }
+  byId('installSpin').hidden = !busy;
+  byId('cancelInstall').hidden = install.state !== 'downloading';
+  byId('installUpdate').hidden = !update.canInstall || busy;
+  byId('installUpdate').textContent = install.state === 'failed' ? 'Try again' : 'Download & restart to update';
+  if (!update.canInstall || busy) byId('confirmRow').hidden = true;
+  else if (update.focus) showConfirm();
+  if (update.focus) byId('s-about').scrollIntoView({ block: 'start' });
+}
+
+function showConfirm() {
+  const { available, impact } = state.update;
+  byId('confirmTitle').textContent = `Close Manul and install ${available}?`;
+  const notes = ['Manul will close, update, and reopen with your tabs.'];
+  if (impact.privateWindows) notes.push(`${plural(impact.privateWindows, 'private window', 'private windows')} will close and ${impact.privateWindows === 1 ? 'its' : 'their'} tabs will not be saved.`);
+  if (impact.downloads) notes.push(`${plural(impact.downloads, 'download', 'downloads')} in progress will be interrupted.`);
+  byId('confirmDesc').textContent = notes.join(' ');
+  byId('confirmRow').hidden = false;
+  byId('confirmYes').focus();
+}
+
 function render(next) {
   state = next;
   document.querySelector(`input[name="startup"][value="${state.startup}"]`).checked = true;
@@ -139,8 +182,7 @@ function render(next) {
   askDownload.checked = state.askDownload;
   trustedScriptlets.checked = state.trustedScriptlets;
   updateCheck.checked = state.updateCheck;
-  byId('updateRow').hidden = !state.update.available;
-  byId('updateAvail').textContent = state.update.available ? `${state.update.available} is available` : '';
+  renderUpdate(state.update);
   byId('aboutVersion').textContent = 'Manul ' + state.about.version;
   byId('aboutRuntime').textContent = state.about.runtime || 'Not found';
   byId('aboutProfile').textContent = state.about.profile;
@@ -238,6 +280,16 @@ askDownload.addEventListener('change', () => save());
 trustedScriptlets.addEventListener('change', () => save());
 updateCheck.addEventListener('change', () => save());
 byId('openRelease').addEventListener('click', () => run(() => request('settings.openRelease')));
+byId('installUpdate').addEventListener('click', () => run(async () => {
+  await load(); // fresh private-window and download counts
+  if (state.update.canInstall) showConfirm();
+}));
+byId('confirmNo').addEventListener('click', () => { byId('confirmRow').hidden = true; });
+byId('confirmYes').addEventListener('click', () => run(async () => {
+  byId('confirmRow').hidden = true;
+  render(await request('settings.installUpdate'));
+}));
+byId('cancelInstall').addEventListener('click', () => run(() => request('settings.cancelUpdate')));
 
 byId('pickFolder').addEventListener('click', () => run(async () => {
   const { path } = await request('settings.pickFolder');

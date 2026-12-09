@@ -96,6 +96,11 @@ pub(super) struct DownloadsState {
 }
 
 impl DownloadsState {
+    /// Downloads still running (an update restart would interrupt them).
+    pub(super) fn active_count(&self) -> usize {
+        self.active.len()
+    }
+
     pub(super) fn new(store: &SessionStore, persist: &Persist) -> AppResult<Self> {
         persist.interrupt_stale_downloads(unix_now())?;
         let recent_until = store

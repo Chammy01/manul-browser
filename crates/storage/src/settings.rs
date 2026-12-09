@@ -162,6 +162,7 @@ const KEY_TRUSTED_SCRIPTLETS: &str = "settings.trusted_scriptlets";
 const KEY_UPDATE_CHECK: &str = "settings.update_check";
 const KEY_UPDATE_LAST: &str = "update.last_check";
 const KEY_UPDATE_AVAILABLE: &str = "update.available";
+const KEY_RESTORE_ONCE: &str = "update.restore_once";
 const NEVER: &str = "never";
 
 fn minutes_value(after: Option<Duration>) -> String {
@@ -243,6 +244,21 @@ impl SessionStore {
             KEY_UPDATE_AVAILABLE,
             notice.available.as_deref().unwrap_or(""),
         )
+    }
+
+    /// Restore the session on the next launch even when Startup is "New tab"
+    /// (set just before Manul exits to install an update; v0.1.6 D3).
+    pub fn set_restore_once(&self, on: bool) -> Result<()> {
+        self.set_pref(KEY_RESTORE_ONCE, if on { "1" } else { "" })
+    }
+
+    /// Read and clear the one-shot restore flag.
+    pub fn take_restore_once(&self) -> Result<bool> {
+        let on = self.pref(KEY_RESTORE_ONCE)?.as_deref() == Some("1");
+        if on {
+            self.set_restore_once(false)?;
+        }
+        Ok(on)
     }
 
     /// Save settings. Invalid values are rejected before anything is written;
@@ -333,6 +349,16 @@ mod tests {
             })
             .unwrap();
         assert_eq!(store.update_notice().unwrap().available, None);
+    }
+
+    #[test]
+    fn restore_once_is_one_shot_and_leaves_settings_alone() {
+        let store = store();
+        assert!(!store.take_restore_once().unwrap());
+        store.set_restore_once(true).unwrap();
+        assert_eq!(store.settings().unwrap(), Settings::default());
+        assert!(store.take_restore_once().unwrap());
+        assert!(!store.take_restore_once().unwrap(), "cleared after reading");
     }
 
     #[test]

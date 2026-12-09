@@ -1,7 +1,7 @@
 ; Manul per-user installer (Inno Setup 6). Build with tools/installer/build.ps1.
 ; Registers Manul under Windows Settings > Default apps (HKCU only; never writes UserChoice).
 #ifndef AppVersion
-  #define AppVersion "0.1.5"
+  #define AppVersion "0.1.6"
 #endif
 #ifndef ExePath
   #error ExePath not defined. Use build.ps1.
@@ -72,6 +72,10 @@ Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueN
 [Run]
 Filename: "{app}\manul.exe"; Description: "Launch Manul"; Flags: nowait postinstall skipifsilent
 Filename: "ms-settings:defaultapps"; Description: "Open Windows Default apps to make Manul your default browser"; Flags: shellexec postinstall skipifsilent unchecked
+; In-app update (v0.1.6): Manul has already exited and runs us with /SILENT ... /MANULUPDATE=1.
+; Deliberately no skipifsilent/postinstall: it must run in silent mode. Restart Manager cannot
+; relaunch Manul here (it closed nothing), so RestartApplications stays no.
+Filename: "{app}\manul.exe"; Flags: nowait; Check: IsSelfUpdate
 
 [Code]
 var
@@ -86,11 +90,17 @@ begin
     (RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', V) and (V <> '') and (V <> '0.0.0.0'));
 end;
 
+function IsSelfUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:MANULUPDATE|0}') = '1';
+end;
+
 function InitializeSetup(): Boolean;
 begin
   Result := True;
+  // Suppressible so /SUPPRESSMSGBOXES (in-app update) takes the default: Yes.
   if not WebView2Installed() then
-    if MsgBox('Manul needs the Microsoft Edge WebView2 Runtime, which was not found. It is preinstalled on Windows 11 and available from Microsoft.' + #13#10#13#10 + 'Install Manul anyway?', mbConfirmation, MB_YESNO) = IDNO then
+    if SuppressibleMsgBox('Manul needs the Microsoft Edge WebView2 Runtime, which was not found. It is preinstalled on Windows 11 and available from Microsoft.' + #13#10#13#10 + 'Install Manul anyway?', mbConfirmation, MB_YESNO, IDYES) = IDNO then
       Result := False;
 end;
 

@@ -107,6 +107,9 @@ pub struct Shared {
     refresh: Rc<ListRefresh>,
     /// Update notice state (the check runs once per launch, from one window).
     updates: Rc<updates::UpdateShared>,
+    /// v0.1.6 D3: the first normal window restores the session even when
+    /// Startup is "New tab" (set when Manul quit to install an update).
+    restore_once: Cell<bool>,
     // ---- M5 ----
     vault: Rc<dyn Vault>,
     scripts: userscripts::ScriptsShared,
@@ -130,7 +133,11 @@ impl Shared {
         let privacy = privacy::PrivacyState::new(&store)?;
         let scripts = userscripts::ScriptsShared::new(&store)?;
         let settings = Rc::new(RefCell::new(store.settings()?));
-        let updates = Rc::new(updates::UpdateShared::new(store.update_notice()?));
+        let updates = Rc::new(updates::UpdateShared::new(
+            store.update_notice()?,
+            crate::install_mode::detect(),
+        ));
+        let restore_once = Cell::new(store.take_restore_once()?);
         shields
             .borrow_mut()
             .engine
@@ -143,6 +150,7 @@ impl Shared {
             refresh_lists,
             refresh: Rc::default(),
             updates,
+            restore_once,
             vault,
             scripts,
             settings,
@@ -237,6 +245,8 @@ enum Action {
     ListsTick,
     /// Poll the background update check.
     UpdatePoll,
+    /// Poll the user-initiated update download (v0.1.6).
+    UpdateDownloadPoll,
     Save,
     WebView(i32, u64, TabEvent),
     // ---- M3 ----
@@ -424,7 +434,8 @@ impl Browser {
         settings::extend_hooks(&shared.settings, &mut hooks);
         let downloads = downloads::DownloadsState::new(&store, &persist)?;
         let blank = blank_url(kind);
-        let new_tab_start = shared.settings.borrow().startup == Startup::NewTab;
+        let restore_once = !kind.is_private() && shared.restore_once.replace(false);
+        let new_tab_start = shared.settings.borrow().startup == Startup::NewTab && !restore_once;
         let session = if kind.is_private() || new_tab_start {
             Session::default()
         } else {
@@ -848,6 +859,7 @@ impl Browser {
                 }
             }
             Action::UpdatePoll => self.poll_update_check(&window),
+            Action::UpdateDownloadPoll => self.poll_update_download(),
             Action::WebView(id, generation, event) => {
                 let counted = match &event {
                     TabEvent::RequestBlocked(url) => {

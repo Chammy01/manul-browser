@@ -2943,7 +2943,7 @@ dependencies = [
 
 [[package]]
 name = "manul"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "manul-engine",
  "manul-shields",
@@ -2954,6 +2954,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "sha2",
  "slint",
  "tempfile",
  "ureq",
@@ -2965,7 +2966,7 @@ dependencies = [
 
 [[package]]
 name = "manul-engine"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "percent-encoding",
  "raw-window-handle",
@@ -2978,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "manul-shields"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "adblock",
  "base64",
@@ -2992,7 +2993,7 @@ dependencies = [
 
 [[package]]
 name = "manul-storage"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "psl",
  "rusqlite",
@@ -3004,7 +3005,7 @@ dependencies = [
 
 [[package]]
 name = "manul-ui"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "slint",
  "slint-build",

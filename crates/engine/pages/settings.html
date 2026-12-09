@@ -108,19 +108,31 @@
         </section>
 
         <section class="card" id="s-about" aria-labelledby="h-about">
-          <div class="card-header"><div><h2 class="card-title" id="h-about">About Manul</h2><div class="card-subtitle">Personal build · no auto-updater, no telemetry</div></div></div>
+          <div class="card-header"><div><h2 class="card-title" id="h-about">About Manul</h2><div class="card-subtitle">Personal build · updates only when you choose · no telemetry</div></div></div>
           <div class="about-grid num">
             <span class="k">Version</span><span class="v" id="aboutVersion"></span><span></span>
             <span class="k">WebView2 Runtime</span><span class="v" id="aboutRuntime"></span><span></span>
             <span class="k">Profile folder</span><span class="v path" id="aboutProfile"></span><span><button class="btn-ghost" type="button" id="openProfile"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Open folder</button></span>
           </div>
           <div class="row">
-            <div class="row-text"><label class="row-label" for="updateCheck">Check for new versions</label><span class="row-desc">Asks GitHub once a day if a newer release exists. Nothing is downloaded or installed. Turn off to make no request.</span></div>
+            <div class="row-text"><label class="row-label" for="updateCheck">Check for new versions</label><span class="row-desc">Asks GitHub once a day if a newer release exists. Nothing is downloaded or installed unless you choose to update. Turn off to make no request.</span></div>
             <label class="toggle"><input type="checkbox" id="updateCheck"><span class="t"></span></label>
           </div>
           <div class="row" id="updateRow" hidden>
-            <div class="row-text"><span class="row-label" id="updateAvail"></span><span class="row-desc">Opens the release page in a new tab.</span></div>
-            <button class="btn-accent" type="button" id="openRelease">View release</button>
+            <div class="row-text"><span class="row-label" id="updateAvail"></span><span class="row-desc" id="updateDesc" role="status">Opens the release page in a new tab.</span></div>
+            <div class="row-actions">
+              <span class="spin" id="installSpin" hidden></span>
+              <button class="btn-ghost" type="button" id="cancelInstall" hidden>Cancel</button>
+              <button class="btn-ghost" type="button" id="openRelease">View release</button>
+              <button class="btn-accent" type="button" id="installUpdate" hidden>Download &amp; restart to update</button>
+            </div>
+          </div>
+          <div class="row" id="confirmRow" hidden>
+            <div class="row-text"><span class="row-label" id="confirmTitle"></span><span class="row-desc" id="confirmDesc"></span></div>
+            <div class="row-actions">
+              <button class="btn-ghost" type="button" id="confirmNo">Not now</button>
+              <button class="btn-accent" type="button" id="confirmYes">Download &amp; restart</button>
+            </div>
           </div>
         </section>
       </div>

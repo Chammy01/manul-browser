@@ -1,10 +1,17 @@
-//! Update notice: one background check per launch, never from a private
-//! window. Nothing is downloaded or installed; the notice only links to the
-//! release page. See `crate::update` for the decisions and `docs/v0.1.4-spec.md`.
+//! Update notice and user-initiated update. One background check per launch,
+//! never from a private window. Installed copies (per-user Inno install) can
+//! download, verify and hand off to the new installer at exit; portable and
+//! all-users copies only link to the release page. See `crate::update` for
+//! the decisions and `docs/v0.1.4-spec.md`, `docs/v0.1.6-spec.md`.
 
 use std::{
     cell::{Cell, RefCell},
-    sync::mpsc::{self, Receiver, TryRecvError},
+    rc::Weak,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
+    },
     time::Duration,
 };
 
@@ -13,32 +20,81 @@ use manul_ui::AppWindow;
 use serde_json::{Value, json};
 use slint::{Timer, TimerMode};
 
-use super::{Action, Browser};
-use crate::update;
+use super::{Action, AppResult, Browser};
+use crate::{
+    install_mode::InstallMode,
+    update::{self, DownloadError},
+};
 
 const POLL: Duration = Duration::from_millis(500);
+
+/// Where the user-initiated update stands (shared by all windows).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) enum InstallState {
+    #[default]
+    Idle,
+    Downloading {
+        received: u64,
+        total: Option<u64>,
+    },
+    Failed(String),
+    /// Verified; Manul is quitting so the installer can run.
+    Restarting,
+}
+
+impl InstallState {
+    fn percent(&self) -> Option<u64> {
+        match self {
+            Self::Downloading {
+                received,
+                total: Some(total),
+            } if *total > 0 => Some((received * 100 / total).min(100)),
+            _ => None,
+        }
+    }
+
+    fn busy(&self) -> bool {
+        matches!(self, Self::Downloading { .. } | Self::Restarting)
+    }
+}
+
+enum DownloadMsg {
+    Progress(u64, Option<u64>),
+    Done(Result<std::path::PathBuf, DownloadError>),
+}
 
 /// Shared by all windows.
 pub(super) struct UpdateShared {
     notice: RefCell<UpdateNotice>,
     /// The check for this launch was started (by whichever window came first).
     started: Cell<bool>,
+    mode: InstallMode,
+    install: RefCell<InstallState>,
+    cancel: RefCell<Option<Arc<AtomicBool>>>,
+    /// The menu asked Settings to bring the update row into view once.
+    focus: Cell<bool>,
 }
 
 impl UpdateShared {
-    pub(super) fn new(notice: UpdateNotice) -> Self {
+    pub(super) fn new(notice: UpdateNotice, mode: InstallMode) -> Self {
         Self {
             notice: RefCell::new(notice),
             started: Cell::new(false),
+            mode,
+            install: RefCell::default(),
+            cancel: RefCell::default(),
+            focus: Cell::new(false),
         }
     }
 }
 
-/// The window that started the check polls its result.
+/// The window that started the check (or the download) polls its result.
 #[derive(Default)]
 pub(super) struct UpdateCheck {
     rx: Option<Receiver<Option<UpdateNotice>>>,
     timer: Timer,
+    download_rx: Option<Receiver<DownloadMsg>>,
+    download_timer: Timer,
 }
 
 impl Browser {
@@ -108,12 +164,98 @@ impl Browser {
             .filter(|tag| update::is_newer(tag, env!("CARGO_PKG_VERSION")))
     }
 
+    /// This window may offer "Download & restart to update": an installed
+    /// copy, a normal window, and a newer release known.
+    pub(super) fn can_install_update(&self) -> bool {
+        !self.kind.is_private()
+            && self.updates.mode == InstallMode::Installed
+            && self.update_available().is_some()
+    }
+
+    /// Main menu label for the update row; empty hides it.
+    pub(super) fn update_menu_label(&self) -> String {
+        let Some(tag) = self.update_available() else {
+            return String::new();
+        };
+        if !self.can_install_update() {
+            return format!("{tag} available");
+        }
+        let state = self.updates.install.borrow();
+        match (&*state, state.percent()) {
+            (InstallState::Downloading { .. }, Some(percent)) => {
+                format!("Downloading update… {percent}%")
+            }
+            (InstallState::Downloading { .. }, None) => "Downloading update…".into(),
+            _ => format!("Update to {tag}"),
+        }
+    }
+
+    /// Menu click on the update row.
+    pub(super) fn update_menu_activated(&mut self) -> AppResult {
+        if self.can_install_update() {
+            // The confirmation lives in Settings (D4); bring its row into view.
+            self.updates.focus.set(true);
+            self.handle(Action::OpenInternal("settings"))?;
+            // An already open Settings tab re-reads and shows the confirmation.
+            self.broadcast_pages(super::pages::PageData::Settings);
+            Ok(())
+        } else {
+            self.open_release_page();
+            Ok(())
+        }
+    }
+
+    /// Private windows and running downloads that quitting would close or
+    /// interrupt, across every open window.
+    fn quit_impact(&self) -> (usize, usize) {
+        let mut private = usize::from(self.kind.is_private());
+        let mut downloads = self.downloads.active_count();
+        for dispatch in self.windows.borrow().iter().filter_map(Weak::upgrade) {
+            let Some(browser) = dispatch.browser.upgrade() else {
+                continue;
+            };
+            // This window is borrowed while it runs; skip it either way.
+            let Ok(other) = browser.try_borrow() else {
+                continue;
+            };
+            if std::ptr::eq(&*other, self) || other.closed {
+                continue;
+            }
+            private += usize::from(other.kind.is_private());
+            downloads += other.downloads.active_count();
+        }
+        (private, downloads)
+    }
+
     pub(super) fn update_json(&self) -> Value {
         let available = self.update_available();
+        let can_install = self.can_install_update();
+        let state = self.updates.install.borrow().clone();
+        let (private, downloads) = if can_install {
+            self.quit_impact()
+        } else {
+            (0, 0)
+        };
         json!({
             "enabled": self.settings.borrow().update_check,
             "available": available,
             "lastCheck": self.updates.notice.borrow().last_check,
+            "canInstall": can_install,
+            "focus": can_install && self.updates.focus.replace(false),
+            "install": {
+                "state": match &state {
+                    InstallState::Idle => "idle",
+                    InstallState::Downloading { .. } => "downloading",
+                    InstallState::Failed(_) => "failed",
+                    InstallState::Restarting => "restarting",
+                },
+                "percent": state.percent(),
+                "error": match &state {
+                    InstallState::Failed(message) => Some(message.as_str()),
+                    _ => None,
+                },
+            },
+            "impact": { "privateWindows": private, "downloads": downloads },
         })
     }
 
@@ -123,5 +265,142 @@ impl Browser {
             self.dispatch
                 .send(Action::OpenUrl(update::release_url(&tag)));
         }
+    }
+
+    /// The user confirmed "Download & restart to update": fetch and verify
+    /// the installer on a background thread (one at a time).
+    pub(super) fn start_update_install(&mut self) -> AppResult {
+        if !self.can_install_update() || self.updates.install.borrow().busy() {
+            return Ok(());
+        }
+        let Some(version) = self
+            .update_available()
+            .and_then(|tag| update::parse_version(&tag))
+        else {
+            return Ok(());
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let flag = cancel.clone();
+        std::thread::Builder::new()
+            .name("manul-update-download".into())
+            .spawn(move || {
+                let progress = |received, total| {
+                    let _ = tx.send(DownloadMsg::Progress(received, total));
+                };
+                let result = update::download_installer(version, &flag, progress);
+                let _ = tx.send(DownloadMsg::Done(result));
+            })?;
+        *self.updates.cancel.borrow_mut() = Some(cancel);
+        *self.updates.install.borrow_mut() = InstallState::Downloading {
+            received: 0,
+            total: None,
+        };
+        self.update_check.download_rx = Some(rx);
+        let dispatch = self.dispatch.clone();
+        self.update_check
+            .download_timer
+            .start(TimerMode::Repeated, POLL, move || {
+                dispatch.send(Action::UpdateDownloadPoll);
+            });
+        self.broadcast_pages(super::pages::PageData::Settings);
+        Ok(())
+    }
+
+    pub(super) fn cancel_update_install(&self) {
+        if let Some(cancel) = self.updates.cancel.borrow().as_ref() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn poll_update_download(&mut self) {
+        let Some(rx) = &self.update_check.download_rx else {
+            self.update_check.download_timer.stop();
+            return;
+        };
+        let mut next = None;
+        let mut done = None;
+        loop {
+            match rx.try_recv() {
+                Ok(DownloadMsg::Progress(received, total)) => {
+                    next = Some(InstallState::Downloading { received, total });
+                }
+                Ok(DownloadMsg::Done(result)) => {
+                    done = Some(result);
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    done = Some(Err(DownloadError::Io));
+                    break;
+                }
+            }
+        }
+        if let Some(result) = done {
+            self.update_check.download_rx = None;
+            self.update_check.download_timer.stop();
+            self.updates.cancel.borrow_mut().take();
+            next = Some(self.finish_update_download(result));
+        }
+        let Some(next) = next else {
+            return;
+        };
+        let changed = {
+            let mut state = self.updates.install.borrow_mut();
+            let changed = state.percent() != next.percent()
+                || std::mem::discriminant(&*state) != std::mem::discriminant(&next);
+            *state = next;
+            changed
+        };
+        if changed {
+            self.broadcast_pages(super::pages::PageData::Settings);
+        }
+    }
+
+    fn finish_update_download(
+        &mut self,
+        result: Result<std::path::PathBuf, DownloadError>,
+    ) -> InstallState {
+        match result {
+            Ok(path) => {
+                // Bring every window back after the update even when Startup
+                // is "New tab" (D3); then hand off at exit.
+                if let Err(error) = self.store.set_restore_once(true) {
+                    eprintln!("Manul update: {error}");
+                }
+                update::set_pending_installer(path);
+                // `main` saves every window, closes the engine, then starts
+                // the installer.
+                if let Err(error) = slint::quit_event_loop() {
+                    eprintln!("Manul update: {error}");
+                }
+                InstallState::Restarting
+            }
+            Err(DownloadError::Cancelled) => InstallState::Idle,
+            Err(error) => {
+                let tag = self.update_available().unwrap_or_default();
+                let name = update::parse_version(&tag)
+                    .map(update::installer_name)
+                    .unwrap_or_default();
+                InstallState::Failed(error.message(&name))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_needs_a_known_total() {
+        let at = |received, total| InstallState::Downloading { received, total };
+        assert_eq!(at(50, Some(200)).percent(), Some(25));
+        assert_eq!(at(0, Some(0)).percent(), None);
+        assert_eq!(at(10, None).percent(), None);
+        assert_eq!(at(300, Some(200)).percent(), Some(100));
+        assert_eq!(InstallState::Idle.percent(), None);
+        assert!(at(0, None).busy() && InstallState::Restarting.busy());
+        assert!(!InstallState::Failed("x".into()).busy() && !InstallState::Idle.busy());
     }
 }

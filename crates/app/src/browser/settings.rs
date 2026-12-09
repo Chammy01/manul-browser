@@ -244,6 +244,10 @@ enum SettingsRequest {
     UpdateLists,
     #[serde(rename = "settings.openRelease")]
     OpenRelease,
+    #[serde(rename = "settings.installUpdate")]
+    InstallUpdate,
+    #[serde(rename = "settings.cancelUpdate")]
+    CancelUpdate,
     #[serde(rename = "settings.pickFolder")]
     PickFolder,
     #[serde(rename = "settings.openProfile")]
@@ -394,6 +398,19 @@ impl Browser {
             }
             SettingsRequest::OpenRelease => {
                 self.open_release_page();
+                Value::Null
+            }
+            SettingsRequest::InstallUpdate => {
+                if !self.can_install_update() {
+                    return Err(
+                        "This copy of Manul cannot update itself. Use the release page.".into(),
+                    );
+                }
+                self.start_update_install()?;
+                self.settings_view()
+            }
+            SettingsRequest::CancelUpdate => {
+                self.cancel_update_install();
                 Value::Null
             }
             SettingsRequest::PickFolder => {

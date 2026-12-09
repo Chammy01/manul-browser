@@ -3,6 +3,7 @@
 
 mod browser;
 mod icon;
+mod install_mode;
 mod instance;
 mod launch;
 mod persist;
@@ -230,6 +231,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(1);
         }
     };
+    // Leftovers of an earlier update (a `.part`, or the installer that just
+    // relaunched us, which stays until it exits). Off the UI thread.
+    let _ = std::thread::Builder::new()
+        .name("manul-update-clean".into())
+        .spawn(update::clean_download_dir);
     let data_dir = match profile::resolve(&local_app_data) {
         Ok(dir) => dir,
         Err(error) => {
@@ -291,7 +297,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         entry.browser.borrow_mut().take();
     }
     drop(windows);
-    if let Some(error) = app.startup_error.take() {
+    let startup_error = app.startup_error.take();
+    // v0.1.6: a verified update waits for this point, so the session is saved
+    // and the engine is closed before the installer starts. Release the
+    // single-instance lock first so the relaunched Manul becomes primary.
+    if let Some(installer) = update::take_pending_installer() {
+        drop(app);
+        drop(_listener);
+        drop(_primary);
+        if let Err(error) = update::spawn_installer(&installer) {
+            eprintln!("Manul update: {error}");
+            show_startup_error(&format!(
+                "The Manul update could not be started ({error}). Start Manul again to keep using this version."
+            ));
+        }
+        return Ok(());
+    }
+    if let Some(error) = startup_error {
         return Err(error.into());
     }
     Ok(())

@@ -2,7 +2,7 @@
 
 https://github.com/user-attachments/assets/be842971-6df7-46ef-b1d7-7263b16775af
 
-**[Download v0.1.5](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.5)** · Video not playing? [Open the MP4](https://github.com/Chammy01/manul-browser/releases/download/v0.1.2/manul-demo.mp4)
+**[Download v0.1.6](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.6)** · Video not playing? [Open the MP4](https://github.com/Chammy01/manul-browser/releases/download/v0.1.2/manul-demo.mp4)
 
 A Windows 11 browser built to stay light: a native [Slint](https://slint.dev) interface written in
 Rust over the Chromium-based Microsoft Edge WebView2 engine. Low memory use is the primary goal.
@@ -31,24 +31,27 @@ Element Zapper (`Alt+Shift+Z`), per-tab memory view, crash and hang recovery wit
 
 ## Install
 
-Pick one of two downloads from the [v0.1.5 release](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.5):
+Pick one of two downloads from the [v0.1.6 release](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.6):
 
-- **Installer:** `ManulSetup-0.1.5.exe`. Installs for your user without admin rights, adds a Start
+- **Installer:** `ManulSetup-0.1.6.exe`. Installs for your user without admin rights, adds a Start
   Menu shortcut (and an optional desktop shortcut) and an uninstall entry in Settings -> Apps.
   Uninstalling asks whether to also delete your profile.
-- **Portable zip:** `manul-v0.1.5-win-x64.zip`. Extract it anywhere and run `manul.exe`.
+- **Portable zip:** `manul-v0.1.6-win-x64.zip`. Extract it anywhere and run `manul.exe`.
 
 Check either file against `SHA256SUMS.txt`, for example
-`certutil -hashfile ManulSetup-0.1.5.exe SHA256`.
+`certutil -hashfile ManulSetup-0.1.6.exe SHA256`.
 
 You need the Microsoft Edge WebView2 Runtime, which comes preinstalled on Windows 11. **The
 installer and the exe are not code-signed**, so Windows SmartScreen will warn on first run: click
-**More info -> Run anyway**. There is no auto-updater (run the new installer, or replace the exe). Manul asks GitHub once a
-day whether a newer release exists and shows "vX.Y.Z available" in the menu and Settings; it
-downloads nothing. Turn this off in Settings -> About.
+**More info -> Run anyway**. Manul asks GitHub once a day whether a newer release exists and
+shows it in the menu and Settings -> About (turn this off there). Installed copies offer
+**Download & restart to update**: Manul downloads the installer only when you click it, checks it
+against the release's `SHA256SUMS.txt`, closes, upgrades and reopens with your tabs. The checksum
+catches corrupted downloads; it does not prove who built the file (the installer is not signed).
+The portable zip only links to the release page: replace the exe to update.
 The installer registers Manul in Windows Settings -> Default apps (you still pick it there; see
 [`docs/default-browser-spec.md`](docs/default-browser-spec.md)). The portable zip does not
-register anything. Release notes: [`docs/release-notes-v0.1.5.md`](docs/release-notes-v0.1.5.md).
+register anything. Release notes: [`docs/release-notes-v0.1.6.md`](docs/release-notes-v0.1.6.md).
 
 ## Known limitations
 
