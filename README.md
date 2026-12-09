@@ -31,6 +31,20 @@ Element Zapper (`Alt+Shift+Z`), per-tab memory view, crash and hang recovery wit
 Six themes (Settings -> Appearance): Manul Dark (default), Liquid Glass, Kawaii, Sci-Fi, Cozy Cottage
 and Old-School.
 
+## Themes
+
+Pick one in Settings -> Appearance; it applies at once to every window and Manul page.
+
+| Manul Dark (default) | Liquid Glass |
+| :---: | :---: |
+| ![Manul Dark theme](docs/screenshots/themes/manul.png) | ![Liquid Glass theme](docs/screenshots/themes/glass.png) |
+| **Kawaii** | **Sci-Fi** |
+| ![Kawaii theme](docs/screenshots/themes/kawaii.png) | ![Sci-Fi theme](docs/screenshots/themes/scifi.png) |
+| **Cozy Cottage** | **Old-School** |
+| ![Cozy Cottage theme](docs/screenshots/themes/cottage.png) | ![Old-School theme](docs/screenshots/themes/retro.png) |
+
+New tab page with sample sites, rendered off-screen from the v0.1.7 code.
+
 ## Install
 
 Pick one of two downloads from the [v0.1.7 release](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.7):
