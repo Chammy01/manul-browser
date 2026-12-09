@@ -487,6 +487,40 @@ mod tests {
         );
     }
 
+    /// v0.1.7: page CSS takes every color from theme.css. A hex or rgb()
+    /// literal would stay the same in all six themes.
+    #[test]
+    fn page_css_has_no_color_literals() {
+        for name in [
+            "bookmarks",
+            "history",
+            "pages",
+            "privacy",
+            "private",
+            "passwords",
+            "scripts",
+            "dashboard",
+            "newtab",
+            "settings",
+        ] {
+            let path = format!("/{name}.css");
+            let (_, body) = asset(&path).expect("page stylesheet");
+            let text = std::str::from_utf8(body).unwrap();
+            for (index, line) in text.lines().enumerate() {
+                let bytes = line.as_bytes();
+                let hex = bytes
+                    .windows(4)
+                    .any(|w| w[0] == b'#' && w[1..].iter().all(u8::is_ascii_hexdigit));
+                let rgb = line.contains("rgb(") || line.contains("rgba(");
+                assert!(
+                    !hex && !rgb,
+                    "{path}:{} has a color literal: {line}",
+                    index + 1
+                );
+            }
+        }
+    }
+
     #[test]
     fn counts_only_http_cache_files() {
         let root = std::env::temp_dir().join(format!(

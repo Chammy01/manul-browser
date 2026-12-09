@@ -538,7 +538,8 @@ export component TabStrip inherits Rectangle {
                     icon-size: 14px;
                     glyph: Glyph.plus;
                     label: "New tab";
-                    ink: Theme.bevel ? Theme.ink-display : Theme.chrome-icon;
+                    // Manul keeps its v0.1.6 icon grey here.
+                    ink: Theme.bevel ? Theme.ink-display : Theme.manul ? Theme.ink-icon : Theme.chrome-icon;
                     raised: Theme.bevel;
                     face-inset-x: 3px;
                     face-inset-y: 3px;
@@ -553,7 +554,8 @@ export component TabStrip inherits Rectangle {
                     icon-size: 12px;
                     glyph: Glyph.chevron-down;
                     label: "New tab options";
-                    ink: Theme.bevel ? Theme.ink-display : Theme.chrome-icon;
+                    // Manul keeps its v0.1.6 icon grey here.
+                    ink: Theme.bevel ? Theme.ink-display : Theme.manul ? Theme.ink-icon : Theme.chrome-icon;
                     raised: Theme.bevel;
                     face-inset-x: 3px;
                     face-inset-y: 3px;

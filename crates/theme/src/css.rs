@@ -86,6 +86,8 @@ fn block(out: &mut String, selector: &str, t: &Tokens) {
     for (i, pool) in t.backdrop.iter().enumerate() {
         v(&format!("backdrop-{i}"), color(*pool));
     }
+    v("caption-from", color(t.caption_from));
+    v("caption-to", color(t.caption_to));
     v("bevel-hi", color(t.bevel_hi));
     v("bevel-lo", color(t.bevel_lo));
     v("bevel-dark", color(t.bevel_dark));
