@@ -4,8 +4,8 @@
    linked last by newtab.html only, so no other page loads it.
    Motion rules (D12 rev.): @keyframes may only animate transform
    (incl. translate/rotate/scale) and opacity; every loop stops under
-   prefers-reduced-motion, :root[data-motion=off] and the idle pause
-   (:root[data-idle]). Ambient layers are built by newtab.js into
+   prefers-reduced-motion, :root[data-motion=off] and the burst pause
+   (:root[data-idle], 25 s after the last input). Ambient layers are built by newtab.js into
    .ntp-ambient; the rest-frame blocks near the end hold each loop's
    designed stopped state.
    ------------------------------------------------------------------ */
@@ -198,7 +198,7 @@
 [data-theme=retro] .ntp-toast { border-radius: 0; background: var(--bg-window); border: 2px solid; border-color: var(--raise); color: var(--ink-display); font: 12px Tahoma, sans-serif; }
 [data-theme=retro] .ntp-toast button { border-radius: 0; color: var(--ink-display); background: var(--bg-window); border: 2px solid; border-color: var(--raise); font: 12px Tahoma, sans-serif; }
 
-/* ------------------------------------------------------------ Idle pause (D20): 120 s without input */
+/* ------------------------------------------------------------ Active burst (D20): paused 25 s after the last input */
 :root[data-idle] .ntp-ambient i, :root[data-idle] .ntp-ambient i::before, :root[data-idle] .ntp-ambient i::after, :root[data-idle] .ntp-mark { animation-play-state: paused !important; }
 :root[data-idle] .ntp-ambient i { will-change: auto; }
 

@@ -36,7 +36,7 @@ const AMBIENT = {
 // Row pitch (tile + gap) per theme, used to fit pages of up to 7 in the window.
 const PITCH = { glass: 92, kawaii: 92, scifi: 94, cottage: 92 };
 
-const IDLE_MS = 120000;
+const BURST_MS = 25000;
 const UNDO_MS = 5000;
 
 let sites = [];
@@ -616,28 +616,29 @@ document.addEventListener('visibilitychange', () => {
   if (!busy && document.visibilityState === 'visible') run(loadSites);
 });
 
-/* ---------- idle pause (D20): after 120 s without input the loops pause */
+/* ---------- active burst (D20): loops run for 25 s after the page opens or gets input, then pause */
 let lastInput = performance.now();
 let idleTimer;
 function armIdle(delay) {
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
     const quiet = performance.now() - lastInput;
-    if (quiet >= IDLE_MS) html.setAttribute('data-idle', '');
-    else armIdle(IDLE_MS - quiet);
+    if (quiet >= BURST_MS) html.setAttribute('data-idle', '');
+    else armIdle(BURST_MS - quiet);
   }, delay);
 }
 function wake() {
   lastInput = performance.now();
   if (html.hasAttribute('data-idle')) {
     html.removeAttribute('data-idle');
-    armIdle(IDLE_MS);
+    armIdle(BURST_MS);
   }
 }
-for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel']) {
+for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'focusin']) {
   addEventListener(type, wake, { passive: true, capture: true });
 }
-armIdle(IDLE_MS);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
+armIdle(BURST_MS);
 
 theme = themeKey();
 buildAmbient();
