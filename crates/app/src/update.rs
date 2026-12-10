@@ -108,6 +108,7 @@ pub fn run_check(
 pub fn fetch_latest_tag() -> Result<String, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .user_agent("Manul")
+        .https_only(true)
         .timeout_global(Some(TIMEOUT))
         .build()
         .into();

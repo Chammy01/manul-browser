@@ -428,3 +428,41 @@ fn downloads_real_lists() {
     let css = shields.page_cosmetics("https://www.youtube.com/").css;
     assert!(!css.contains(":has-text("), "{css}");
 }
+
+/// One-shot local HTTP server: answers the first request with `body`.
+fn serve_once(body: Vec<u8>) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/list.txt", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+        }
+    });
+    url
+}
+
+#[test]
+fn list_agent_refuses_plain_http() {
+    let url = serve_once(b"||ads.example^\n".to_vec());
+    let error = fetch_text(&list_agent(), &url, MAX_LIST_BYTES).unwrap_err();
+    assert!(!error.is_empty(), "http must be rejected: {error}");
+    let library = library::agent();
+    assert!(library.get(&url).call().is_err());
+}
+
+#[test]
+fn list_body_over_the_cap_is_rejected() {
+    let plain: ureq::Agent = ureq::Agent::config_builder().build().into();
+    let ok = fetch_text(&plain, &serve_once(vec![b'a'; 100]), 100).unwrap();
+    assert_eq!(ok.len(), 100);
+    let over = fetch_text(&plain, &serve_once(vec![b'a'; 101]), 100);
+    assert!(over.is_err(), "101 bytes over a 100 byte cap");
+}

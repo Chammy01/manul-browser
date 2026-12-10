@@ -186,14 +186,20 @@ pub const FILES: &[(&str, &str)] = &[
 
 // ---------------------------------------------------------------- download
 
+/// https only: also rejects a redirect to plain http.
+pub(crate) fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .user_agent("Manul/0.1")
+        .https_only(true)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into()
+}
+
 /// Download and verify the pinned sources, then convert them. Blocking network
 /// I/O: run on a background thread.
 pub fn download() -> Result<Vec<Resource>> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .user_agent("Manul/0.1")
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
+    let agent = agent();
     let mut sources = Vec::with_capacity(FILES.len());
     for (name, hash) in FILES {
         let url = format!("{BASE_URL}/{UBO_COMMIT}/src/js/{name}");

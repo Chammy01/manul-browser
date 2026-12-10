@@ -489,17 +489,9 @@ const DEFAULT_LISTS: &[ListSource] = &[
 /// download this is an error and nothing is installed: a flaky connection
 /// must not drop a list (for instance a trusted one) from a working engine.
 pub fn download_lists(config: &ShieldsConfig, cached: &[String]) -> Result<ListUpdate> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .user_agent("Manul/0.1")
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
+    let agent = list_agent();
     let (lists, per_list) = collect_lists(DEFAULT_LISTS, cached, |url| {
-        agent
-            .get(url)
-            .call()
-            .and_then(|mut response| response.body_mut().read_to_string())
-            .map_err(|error| error.to_string())
+        fetch_text(&agent, url, MAX_LIST_BYTES)
     })?;
     // The scriptlet library is pinned: reuse the cache, download only when it
     // is missing. A failure leaves the lists usable and is retried next time.
@@ -534,6 +526,35 @@ type Collected = (Vec<(String, bool)>, Vec<ListRuleCount>);
 
 /// Fetch every source with `fetch`. Sources that fail are skipped unless the
 /// current engine already has them (`cached`), which makes the update fail.
+/// Largest filter list accepted (the biggest default list is about 4 MB).
+const MAX_LIST_BYTES: u64 = 16 * 1024 * 1024;
+
+/// HTTP agent for list downloads. `https_only` also rejects a redirect to
+/// plain http.
+fn list_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .user_agent("Manul/0.1")
+        .https_only(true)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into()
+}
+
+/// GET `url` as text; a body over `limit` bytes is an error.
+fn fetch_text(agent: &ureq::Agent, url: &str, limit: u64) -> std::result::Result<String, String> {
+    agent
+        .get(url)
+        .call()
+        .and_then(|mut response| {
+            response
+                .body_mut()
+                .with_config()
+                .limit(limit)
+                .read_to_string()
+        })
+        .map_err(|error| error.to_string())
+}
+
 fn collect_lists(
     sources: &[ListSource],
     cached: &[String],
