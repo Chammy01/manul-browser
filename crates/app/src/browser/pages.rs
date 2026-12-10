@@ -13,16 +13,7 @@ use manul_ui::AppWindow;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Timer, TimerMode};
-use windows::{
-    Win32::{
-        System::Com::CoTaskMemFree,
-        UI::{
-            Shell::{SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteW},
-            WindowsAndMessaging::SW_SHOWNORMAL,
-        },
-    },
-    core::{HSTRING, PCWSTR, w},
-};
+use windows::Win32::Foundation::HWND;
 
 use super::{Action, AppResult, Browser, privacy::PrivacyRequest, unix_now};
 
@@ -472,11 +463,12 @@ impl Browser {
                 if download.state != DownloadState::Completed {
                     return Err("This download has not completed.".into());
                 }
-                open_download(&download.path, false)?;
+                open_download(super::window_hwnd(window.window()), &download, false)?;
                 return Ok(Value::Null);
             }
             Request::ShowDownload { id } => {
-                open_download(&self.download_record(id)?.path, true)?;
+                let download = self.download_record(id)?;
+                open_download(super::window_hwnd(window.window()), &download, true)?;
                 return Ok(Value::Null);
             }
             Request::CancelDownload { id } => {
@@ -630,33 +622,15 @@ fn download_json(download: DownloadRecord) -> Value {
     })
 }
 
-fn open_download(path: &str, show_in_folder: bool) -> AppResult {
-    if !Path::new(path).is_absolute() || !Path::new(path).is_file() || path.contains('\0') {
-        return Err("The downloaded file could not be found.".into());
+/// Both downloads-page actions go through the guard in `downloads.rs`
+/// (spec 5.2, M2), the same one the toolbar popup row uses.
+fn open_download(owner: Option<HWND>, record: &DownloadRecord, show_in_folder: bool) -> AppResult {
+    let path = Path::new(&record.path);
+    if show_in_folder {
+        super::downloads::show_download_in_folder(path, record)
+    } else {
+        super::downloads::open_download_guarded(owner, path, record)
     }
-    let path = HSTRING::from(path);
-    unsafe {
-        if show_in_folder {
-            let mut item = std::ptr::null_mut();
-            SHParseDisplayName(&path, None, &mut item, 0, None)?;
-            let result = SHOpenFolderAndSelectItems(item, None, 0);
-            CoTaskMemFree(Some(item.cast()));
-            result?;
-        } else {
-            let result = ShellExecuteW(
-                None,
-                w!("open"),
-                &path,
-                PCWSTR::null(),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            );
-            if result.0 as isize <= 32 {
-                return Err("Windows could not open the downloaded file.".into());
-            }
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

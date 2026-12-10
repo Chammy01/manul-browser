@@ -6,6 +6,7 @@ use std::{
     fmt::Write,
     fs::File,
     io::Read,
+    os::windows::fs::MetadataExt,
     path::Path,
     rc::Rc,
     sync::{
@@ -25,13 +26,14 @@ use slint::{
 };
 use windows::{
     Win32::{
+        Foundation::HWND,
         System::Com::CoTaskMemFree,
         UI::{
-            Shell::{SHOpenFolderAndSelectItems, SHParseDisplayName},
-            WindowsAndMessaging::{GWLP_HWNDPARENT, SetWindowLongPtrW},
+            Shell::{SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteW},
+            WindowsAndMessaging::{GWLP_HWNDPARENT, SW_SHOWNORMAL, SetWindowLongPtrW},
         },
     },
-    core::HSTRING,
+    core::{HSTRING, PCWSTR, w},
 };
 
 use windows::Win32::Security::Cryptography::{
@@ -714,17 +716,10 @@ impl Browser {
                 self.update_popup_hash(record.id);
             }
             "Show in folder" if record.state == DownloadState::Completed => {
-                let path = Path::new(&record.path);
-                if !path.is_absolute() || !path.is_file() {
-                    return Err("The downloaded file could not be found.".into());
-                }
-                let mut item = std::ptr::null_mut();
-                unsafe {
-                    SHParseDisplayName(&HSTRING::from(record.path), None, &mut item, 0, None)?;
-                    let result = SHOpenFolderAndSelectItems(item, None, 0);
-                    CoTaskMemFree(Some(item.cast()));
-                    result?;
-                }
+                // Guarded like every download "open" (spec 5.2): the user's
+                // explicit "Show in folder" is the safe action, so a Confirm
+                // verdict still shows the folder, but a Deny stops here.
+                show_download_in_folder(Path::new(&record.path), &record)?;
             }
             _ => {}
         }
@@ -921,6 +916,246 @@ impl Browser {
             -1.0
         });
     }
+}
+
+/// Verdict of `download_open_guard` (spec 5.2, M2): opening a downloaded
+/// file goes through exactly one of these paths, from both entry points
+/// (the downloads page and the toolbar popup row).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum DownloadGuard {
+    Allow,
+    Confirm(String),
+    Deny(String),
+}
+
+/// Extensions that never open directly: the user confirms first (spec 5.2).
+const CONFIRM_EXTENSIONS: &[&str] = &[
+    "exe",
+    "com",
+    "scr",
+    "pif",
+    "msi",
+    "msp",
+    "msix",
+    "msixbundle",
+    "appx",
+    "appxbundle",
+    "bat",
+    "cmd",
+    "ps1",
+    "psm1",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "hta",
+    "lnk",
+    "url",
+    "scf",
+    "cpl",
+    "msc",
+    "reg",
+    "inf",
+    "dll",
+    "jar",
+    "jnlp",
+    "application",
+    "appref-ms",
+    "gadget",
+    "iso",
+    "img",
+    "vhd",
+    "vhdx",
+    "chm",
+];
+
+/// `FILE_ATTRIBUTE_REPARSE_POINT`.
+const REPARSE_POINT: u32 = 0x0000_0400;
+
+/// Last extension of a file name after trimming trailing dots/spaces and
+/// lower-casing, so `a.pdf.exe` is `.exe` and `file.exe.` is `.exe`.
+fn normalized_extension(file_name: &str) -> Option<String> {
+    let trimmed = file_name.trim_end_matches(['.', ' ']);
+    let (_, extension) = trimmed.rsplit_once('.')?;
+    (!extension.is_empty()).then(|| extension.to_ascii_lowercase())
+}
+
+fn is_confirm_extension(file_name: &str) -> Option<String> {
+    let extension = normalized_extension(file_name)?;
+    CONFIRM_EXTENSIONS
+        .contains(&extension.as_str())
+        .then_some(extension)
+}
+
+/// ZoneId from the file's `Zone.Identifier` stream, if Windows marked it.
+fn zone_id(path: &Path) -> Option<u32> {
+    let stream = format!("{}:Zone.Identifier", path.display());
+    let mut file = File::open(stream).ok()?;
+    let mut text = String::new();
+    file.by_ref().take(4096).read_to_string(&mut text).ok()?;
+    text.lines().find_map(|line| {
+        let (name, value) = line.split_once('=')?;
+        name.trim()
+            .eq_ignore_ascii_case("ZoneId")
+            .then(|| value.trim().parse().ok())
+            .flatten()
+    })
+}
+
+fn is_unc_or_device(path: &Path) -> bool {
+    // UNC (`\\server\share`) and device (`\\?\`, `\\.`) paths both start
+    // with a double backslash; plain drive paths (`C:\...`) never do.
+    path.to_string_lossy().starts_with("\\\\")
+}
+
+/// A colon anywhere after the drive letter means an alternate data stream.
+fn has_alternate_data_stream(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    let rest = match text.as_bytes() {
+        [_, b':', ..] => &text[2..],
+        _ => &text[..],
+    };
+    rest.contains(':')
+}
+
+fn is_reparse_point(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+        metadata.file_type().is_symlink() || metadata.file_attributes() & REPARSE_POINT != 0
+    })
+}
+
+/// Guarded "Open" for a downloaded file (spec 5.2). `path` must be the
+/// record's stored path; its file name must match the record's, and its
+/// parent must be a real directory.
+pub(super) fn download_open_guard(path: &Path, record: &DownloadRecord) -> DownloadGuard {
+    let stored = Path::new(&record.path);
+    if path != stored || path.file_name() != stored.file_name() {
+        return DownloadGuard::Deny(
+            "The downloaded file does not match the download record.".into(),
+        );
+    }
+    if path.to_string_lossy().contains('\0') || !path.is_absolute() {
+        return DownloadGuard::Deny("The downloaded file could not be found.".into());
+    }
+    if is_unc_or_device(path) {
+        return DownloadGuard::Deny(
+            "The downloaded file is on a network or device path and will not be opened.".into(),
+        );
+    }
+    if has_alternate_data_stream(path) {
+        return DownloadGuard::Deny(
+            "The downloaded file path contains an alternate data stream and will not be opened."
+                .into(),
+        );
+    }
+    if path.ancestors().any(is_reparse_point) {
+        return DownloadGuard::Deny(
+            "The downloaded file passes through a link and will not be opened.".into(),
+        );
+    }
+    if !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file()) {
+        return DownloadGuard::Deny("The downloaded file could not be found.".into());
+    }
+    match path.parent() {
+        Some(parent) if std::fs::symlink_metadata(parent).is_ok_and(|parent| parent.is_dir()) => {}
+        _ => {
+            return DownloadGuard::Deny("The downloaded file could not be found.".into());
+        }
+    }
+
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if let Some(extension) = is_confirm_extension(&file_name) {
+        return DownloadGuard::Confirm(format!(
+            "Files ending in .{extension} can run automatically. Open this file only if you \
+             trust where it came from."
+        ));
+    }
+    match zone_id(path) {
+        Some(zone) if zone >= 3 => DownloadGuard::Allow,
+        Some(zone) => DownloadGuard::Confirm(format!(
+            "Windows has not marked this file as downloaded from the internet \
+             (ZoneId {zone}), so Manul cannot tell where it came from."
+        )),
+        None => DownloadGuard::Confirm(
+            "Windows has not marked this file as downloaded from the internet \
+             (no Zone.Identifier stream), so Manul cannot tell where it came from."
+                .into(),
+        ),
+    }
+}
+
+/// Open a downloaded file through the guard. `Confirm` asks with a native
+/// task dialog whose default button is "Show in folder". This is the only
+/// place a downloaded file is opened with `ShellExecuteW`.
+pub(super) fn open_download_guarded(
+    owner: Option<HWND>,
+    path: &Path,
+    record: &DownloadRecord,
+) -> AppResult {
+    match download_open_guard(path, record) {
+        DownloadGuard::Deny(reason) => Err(reason.into()),
+        DownloadGuard::Allow => shell_open(path),
+        DownloadGuard::Confirm(reason) => {
+            let Some(owner) = owner else {
+                // No window to ask from: do not open.
+                return Ok(());
+            };
+            let file_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            match super::native_dialog::confirm_open_download(owner, &file_name, &reason) {
+                super::native_dialog::OpenDownloadChoice::OpenAnyway => shell_open(path),
+                super::native_dialog::OpenDownloadChoice::ShowInFolder => show_in_explorer(path),
+                super::native_dialog::OpenDownloadChoice::Cancelled => Ok(()),
+            }
+        }
+    }
+}
+
+/// "Show in folder" for a downloaded file, through the same guard: a Deny
+/// stops it, a Confirm still shows the folder (that is the safe action the
+/// user asked for).
+pub(super) fn show_download_in_folder(path: &Path, record: &DownloadRecord) -> AppResult {
+    match download_open_guard(path, record) {
+        DownloadGuard::Deny(reason) => Err(reason.into()),
+        _ => show_in_explorer(path),
+    }
+}
+
+fn shell_open(path: &Path) -> AppResult {
+    let path = HSTRING::from(path.as_os_str());
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &path,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize <= 32 {
+        return Err("Windows could not open the downloaded file.".into());
+    }
+    Ok(())
+}
+
+fn show_in_explorer(path: &Path) -> AppResult {
+    let display = HSTRING::from(path.as_os_str());
+    let mut item = std::ptr::null_mut();
+    unsafe {
+        SHParseDisplayName(&display, None, &mut item, 0, None)?;
+        let result = SHOpenFolderAndSelectItems(item, None, 0);
+        CoTaskMemFree(Some(item.cast()));
+        result?;
+    }
+    Ok(())
 }
 
 fn normalize_hash(input: &str) -> Option<String> {
@@ -1129,5 +1364,249 @@ mod tests {
             DownloadState::Cancelled
         );
         assert_eq!(sql_bytes(u64::MAX), i64::MAX);
+    }
+
+    fn temp_record(path: &Path) -> DownloadRecord {
+        DownloadRecord {
+            id: 1,
+            url: String::new(),
+            path: path.to_string_lossy().into_owned(),
+            mime: String::new(),
+            total_bytes: None,
+            received_bytes: 0,
+            state: DownloadState::Completed,
+            started_at: 0,
+            finished_at: None,
+        }
+    }
+
+    fn write_zone(path: &Path, zone: u32) {
+        std::fs::write(
+            format!("{}:Zone.Identifier", path.display()),
+            format!("[ZoneTransfer]\r\nZoneId={zone}\r\n"),
+        )
+        .unwrap();
+    }
+
+    fn write_file(dir: &Path, name: &str) -> std::path::PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, b"data").unwrap();
+        path
+    }
+
+    #[test]
+    fn extension_normalization_uses_last_extension() {
+        assert_eq!(normalized_extension("a.pdf.exe"), Some("exe".into()));
+        assert_eq!(normalized_extension("file.EXE."), Some("exe".into()));
+        assert_eq!(normalized_extension("file.exe "), Some("exe".into()));
+        assert_eq!(normalized_extension("file.exe. ."), Some("exe".into()));
+        assert_eq!(normalized_extension("archive.tar.gz"), Some("gz".into()));
+        assert_eq!(normalized_extension("report.PDF"), Some("pdf".into()));
+        assert_eq!(normalized_extension("noext"), None);
+        assert_eq!(normalized_extension("trailing."), None);
+        for extension in [
+            "exe",
+            "com",
+            "scr",
+            "pif",
+            "msi",
+            "msp",
+            "msix",
+            "msixbundle",
+            "appx",
+            "appxbundle",
+            "bat",
+            "cmd",
+            "ps1",
+            "psm1",
+            "vbs",
+            "vbe",
+            "js",
+            "jse",
+            "wsf",
+            "wsh",
+            "hta",
+            "lnk",
+            "url",
+            "scf",
+            "cpl",
+            "msc",
+            "reg",
+            "inf",
+            "dll",
+            "jar",
+            "jnlp",
+            "application",
+            "appref-ms",
+            "gadget",
+            "iso",
+            "img",
+            "vhd",
+            "vhdx",
+            "chm",
+        ] {
+            assert_eq!(
+                is_confirm_extension(&format!("file.{extension}")),
+                Some(extension.into()),
+                ".{extension} must confirm"
+            );
+            assert_eq!(
+                is_confirm_extension(&format!("file.{extension}.pdf.exe")),
+                Some("exe".into())
+            );
+        }
+        assert_eq!(is_confirm_extension("notes.txt"), None);
+        assert_eq!(is_confirm_extension("photo.jpg"), None);
+        assert_eq!(is_confirm_extension("a.pdf.exe.txt"), None);
+    }
+
+    #[test]
+    fn guard_allows_marked_non_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_file(dir.path(), "notes.txt");
+        write_zone(&path, 3);
+        assert_eq!(
+            download_open_guard(&path, &temp_record(&path)),
+            DownloadGuard::Allow
+        );
+        write_zone(&path, 4);
+        assert_eq!(
+            download_open_guard(&path, &temp_record(&path)),
+            DownloadGuard::Allow
+        );
+    }
+
+    #[test]
+    fn guard_confirms_unmarked_and_low_zone_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_file(dir.path(), "notes.txt");
+        assert!(matches!(
+            download_open_guard(&path, &temp_record(&path)),
+            DownloadGuard::Confirm(_)
+        ));
+        write_zone(&path, 2);
+        assert!(matches!(
+            download_open_guard(&path, &temp_record(&path)),
+            DownloadGuard::Confirm(_)
+        ));
+        write_zone(&path, 0);
+        assert!(matches!(
+            download_open_guard(&path, &temp_record(&path)),
+            DownloadGuard::Confirm(_)
+        ));
+    }
+
+    #[test]
+    fn guard_confirms_executables_even_when_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["setup.exe", "a.pdf.exe", "tool.msi", "run.bat"] {
+            let path = write_file(dir.path(), name);
+            write_zone(&path, 3);
+            assert!(
+                matches!(
+                    download_open_guard(&path, &temp_record(&path)),
+                    DownloadGuard::Confirm(_)
+                ),
+                "{name} must confirm"
+            );
+        }
+    }
+
+    #[test]
+    fn guard_denies_ads_unc_relative_missing_and_mismatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_file(dir.path(), "notes.txt");
+        write_zone(&path, 3);
+
+        let ads = std::path::PathBuf::from(format!("{}:Zone.Identifier", path.display()));
+        assert!(matches!(
+            download_open_guard(&ads, &temp_record(&ads)),
+            DownloadGuard::Deny(_)
+        ));
+
+        let unc = Path::new(r"\\server\share\notes.txt");
+        assert!(matches!(
+            download_open_guard(unc, &temp_record(unc)),
+            DownloadGuard::Deny(_)
+        ));
+
+        let device = Path::new(r"\\?\C:\notes.txt");
+        assert!(matches!(
+            download_open_guard(device, &temp_record(device)),
+            DownloadGuard::Deny(_)
+        ));
+
+        let relative = Path::new("notes.txt");
+        assert!(matches!(
+            download_open_guard(relative, &temp_record(relative)),
+            DownloadGuard::Deny(_)
+        ));
+
+        let missing = dir.path().join("missing.txt");
+        assert!(matches!(
+            download_open_guard(&missing, &temp_record(&missing)),
+            DownloadGuard::Deny(_)
+        ));
+
+        let other = write_file(dir.path(), "other.txt");
+        assert!(matches!(
+            download_open_guard(&path, &temp_record(&other)),
+            DownloadGuard::Deny(_)
+        ));
+
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(matches!(
+            download_open_guard(&folder, &temp_record(&folder)),
+            DownloadGuard::Deny(_)
+        ));
+    }
+
+    #[test]
+    fn guard_denies_reparse_point_in_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let file = write_file(&real, "notes.txt");
+        write_zone(&file, 3);
+        let link = dir.path().join("link");
+        let linked = std::os::windows::fs::symlink_dir(&real, &link).is_ok()
+            || std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&real)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success());
+        if !linked {
+            eprintln!("skipping reparse test: OS refused to create a symlink/junction");
+            return;
+        }
+        let via_link = link.join("notes.txt");
+        assert!(matches!(
+            download_open_guard(&via_link, &temp_record(&via_link)),
+            DownloadGuard::Deny(_)
+        ));
+        // The same file by its real path is fine.
+        assert_eq!(
+            download_open_guard(&file, &temp_record(&file)),
+            DownloadGuard::Allow
+        );
+    }
+
+    #[test]
+    fn downloads_open_has_one_shell_execute_call_site_behind_the_guard() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let downloads = std::fs::read_to_string(root.join("src/browser/downloads.rs")).unwrap();
+        let pages = std::fs::read_to_string(root.join("src/browser/pages.rs")).unwrap();
+        let needle = concat!("ShellExecute", "W(");
+        assert_eq!(downloads.matches(needle).count(), 1);
+        assert!(!pages.contains(concat!("ShellExecute", "W")));
+        // Both entry points go through the guard helpers.
+        assert!(pages.contains("open_download_guarded("));
+        assert!(pages.contains("show_download_in_folder("));
+        assert!(downloads.contains("show_download_in_folder(Path::new(&record.path), &record)"));
+        assert!(downloads.matches("download_open_guard(").count() >= 3);
     }
 }

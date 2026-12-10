@@ -32,6 +32,7 @@ mod hovercard;
 mod media;
 mod memory;
 mod menu;
+mod native_dialog;
 mod newtab;
 mod pages;
 mod palette;
