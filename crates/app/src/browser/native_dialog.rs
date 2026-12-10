@@ -22,6 +22,8 @@ use windows::{
 const SHOW_IN_FOLDER_ID: i32 = 1001;
 /// Button id for opening a download anyway.
 const OPEN_ANYWAY_ID: i32 = 1002;
+/// Button id for deleting the imported password CSV.
+const DELETE_ID: i32 = 1003;
 
 /// What the user chose in the download confirmation dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,17 +64,19 @@ fn show(
         })
         .collect();
 
-    let mut config = TASKDIALOGCONFIG::default();
-    config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
-    config.hwndParent = owner;
-    config.dwFlags = TASKDIALOG_FLAGS(0) | TDF_SIZE_TO_CONTENT | TDF_ALLOW_DIALOG_CANCELLATION;
-    config.dwCommonButtons = TASKDIALOG_COMMON_BUTTON_FLAGS(0);
-    config.pszWindowTitle = pcwstr(&title_wide);
-    config.pszMainInstruction = pcwstr(&instruction_wide);
-    config.pszContent = pcwstr(&content_wide);
-    config.cButtons = task_buttons.len() as u32;
-    config.pButtons = task_buttons.as_ptr();
-    config.nDefaultButton = default_id;
+    let config = TASKDIALOGCONFIG {
+        cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
+        hwndParent: owner,
+        dwFlags: TASKDIALOG_FLAGS(0) | TDF_SIZE_TO_CONTENT | TDF_ALLOW_DIALOG_CANCELLATION,
+        dwCommonButtons: TASKDIALOG_COMMON_BUTTON_FLAGS(0),
+        pszWindowTitle: pcwstr(&title_wide),
+        pszMainInstruction: pcwstr(&instruction_wide),
+        pszContent: pcwstr(&content_wide),
+        cButtons: task_buttons.len() as u32,
+        pButtons: task_buttons.as_ptr(),
+        nDefaultButton: default_id,
+        ..Default::default()
+    };
 
     let mut pressed = default_id;
     let result = unsafe { TaskDialogIndirect(&config, Some(&mut pressed), None, None) };
@@ -110,4 +114,27 @@ pub(super) fn confirm_open_download(
         OPEN_ANYWAY_ID => OpenDownloadChoice::OpenAnyway,
         _ => OpenDownloadChoice::Cancelled,
     }
+}
+
+/// Ask whether the just-imported plaintext password CSV should be deleted
+/// now. Delete is the default button and is a permanent delete.
+pub(super) fn confirm_delete_csv(owner: HWND, file_name: &str) -> bool {
+    let content = format!(
+        "Delete the CSV file now? It contains your passwords in plain text.\n\n{file_name}\n\n\
+         Deleting removes the file permanently; it is not moved to the Recycle Bin."
+    );
+    let pressed = show(
+        owner,
+        "Delete password CSV?",
+        "Delete the CSV file now?",
+        &content,
+        &[(DELETE_ID, "Delete"), (IDCANCEL.0, "Keep file")],
+        DELETE_ID,
+    );
+    pressed == DELETE_ID
+}
+
+/// Show a simple message with a single OK button.
+pub(super) fn show_message(owner: HWND, title: &str, instruction: &str, content: &str) {
+    show(owner, title, instruction, content, &[(1, "OK")], 1);
 }

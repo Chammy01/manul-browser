@@ -689,7 +689,7 @@ impl Browser {
             Operation::Import(overwrite) => {
                 let owner =
                     window_hwnd(window.window()).ok_or("The Manul window is unavailable.")?;
-                let Some((rows, mut skipped)) = import::read(owner)? else {
+                let Some((rows, mut skipped, csv_path)) = import::read(owner)? else {
                     return Ok(Some(Value::Null));
                 };
                 let mut added = 0;
@@ -714,7 +714,15 @@ impl Browser {
                 }
                 self.publish_passwords(window);
                 self.notify_pages(window, PageData::Passwords)?;
-                json!({ "added": added, "updated": updated, "skipped": skipped })
+                // Spec 5.5 (L3): offer to delete the plaintext CSV. A failed
+                // delete is reported in the reply, never fatal to the import.
+                let csv_delete_error = import::offer_delete_csv(owner, &csv_path);
+                let mut reply = json!({ "added": added, "updated": updated, "skipped": skipped });
+                if let Some(error) = csv_delete_error {
+                    eprintln!("Manul: {error}");
+                    reply["csv_delete_error"] = json!(error);
+                }
+                reply
             }
         };
         Ok(Some(result))

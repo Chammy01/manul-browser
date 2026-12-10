@@ -1,4 +1,10 @@
-use std::{ffi::OsString, fs::File, io::Read, os::windows::ffi::OsStringExt, path::PathBuf};
+use std::{
+    ffi::OsString,
+    fs::File,
+    io::Read,
+    os::windows::ffi::OsStringExt,
+    path::{Path, PathBuf},
+};
 
 use manul_engine::{SecretString, TabView};
 use windows::{
@@ -24,7 +30,7 @@ pub(super) struct Login {
     pub password: SecretString,
 }
 
-pub(super) fn read(owner: HWND) -> AppResult<Option<(Vec<Login>, usize)>> {
+pub(super) fn read(owner: HWND) -> AppResult<Option<(Vec<Login>, usize, PathBuf)>> {
     let path = unsafe {
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
@@ -39,6 +45,13 @@ pub(super) fn read(owner: HWND) -> AppResult<Option<(Vec<Login>, usize)>> {
         CoTaskMemFree(Some(raw.0.cast()));
         PathBuf::from(path)
     };
+    read_csv(&path).map(Some)
+}
+
+/// Read and parse the chosen CSV, returning the logins, the skipped-row
+/// count, and the chosen path (spec 5.5: the caller offers to delete the
+/// plaintext file after a successful import).
+fn read_csv(path: &Path) -> AppResult<(Vec<Login>, usize, PathBuf)> {
     let mut file = File::open(path)?.take(LIMIT as u64 + 1);
     let mut input = Zeroizing::new(vec![0; LIMIT + 1]);
     let mut length = 0;
@@ -53,7 +66,44 @@ pub(super) fn read(owner: HWND) -> AppResult<Option<(Vec<Login>, usize)>> {
         return Err("Choose a CSV file of 5 MB or less.".into());
     }
     let text = std::str::from_utf8(&input[..length]).map_err(|_| "Choose a UTF-8 CSV file.")?;
-    parse(text).map(Some)
+    parse(text).map(|(logins, skipped)| (logins, skipped, path.to_path_buf()))
+}
+
+/// Permanently delete the imported CSV (not the Recycle Bin, which would
+/// keep a plaintext copy). This is an ordinary file deletion; it makes no
+/// claim about forensic wiping.
+pub(super) fn delete_csv_file(path: &Path) -> AppResult {
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+/// After a successful import, ask whether to delete the plaintext CSV now
+/// (spec 5.5). Returns `Some(message)` when the user chose Delete but the
+/// deletion failed, so the caller can report it without failing the import.
+pub(super) fn offer_delete_csv(owner: HWND, path: &Path) -> Option<String> {
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !super::super::native_dialog::confirm_delete_csv(owner, &file_name) {
+        return None;
+    }
+    match delete_csv_file(path) {
+        Ok(()) => None,
+        Err(error) => {
+            let message = format!(
+                "The CSV file {} could not be deleted: {error}",
+                path.display()
+            );
+            super::super::native_dialog::show_message(
+                owner,
+                "Could not delete the CSV file",
+                "The CSV file still exists and contains your passwords in plain text.",
+                &message,
+            );
+            Some(message)
+        }
+    }
 }
 
 fn parse(input: &str) -> AppResult<(Vec<Login>, usize)> {
@@ -169,5 +219,31 @@ mod tests {
     fn rejects_missing_columns_and_unclosed_quotes() {
         assert!(parse("url,username\n").is_err());
         assert!(parse("url,username,password\nhttps://foo.test,u,\"p").is_err());
+    }
+
+    #[test]
+    fn read_csv_returns_the_chosen_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("passwords.csv");
+        std::fs::write(
+            &path,
+            "url,username,password\nhttps://example.com,user,secret\n",
+        )
+        .unwrap();
+        let (rows, skipped, returned) = read_csv(&path).unwrap();
+        assert_eq!(returned, path);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(skipped, 0);
+        assert_eq!(rows[0].password.expose(), "secret");
+    }
+
+    #[test]
+    fn delete_helper_removes_a_file_and_errors_on_a_missing_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("passwords.csv");
+        std::fs::write(&path, "url,username,password\n").unwrap();
+        delete_csv_file(&path).unwrap();
+        assert!(!path.exists());
+        assert!(delete_csv_file(&path).is_err());
     }
 }
