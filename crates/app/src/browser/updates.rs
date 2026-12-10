@@ -76,6 +76,10 @@ pub(super) enum ManualCheck {
     /// A newer release exists but cannot auto-install here (portable copy
     /// or a private window); Settings points at the release page.
     Available,
+    /// A newer installable release is ready, but auto-installing would
+    /// close private windows or interrupt downloads; Settings shows the
+    /// confirmation row instead.
+    Ready,
     Failed,
 }
 
@@ -110,6 +114,37 @@ fn manual_install_version(
     update::is_newer(tag, current).then(|| update::parse_version(tag))?
 }
 
+/// Whether a manual check that found an installable update may go straight
+/// into the download: only when quitting would lose nothing (no private
+/// windows to close, no downloads to interrupt).
+fn manual_should_auto_install(private_windows: usize, active_downloads: usize) -> bool {
+    private_windows == 0 && active_downloads == 0
+}
+
+/// The release to announce for this session. The stored notice counts only
+/// while automatic checks are on; a tag a manual check found counts either
+/// way, so a manual install stays visible with the toggle off.
+fn available_release(
+    enabled: bool,
+    stored: Option<&str>,
+    manual_found: Option<&str>,
+    current: &str,
+) -> Option<String> {
+    let pick = |tag: &str| update::is_newer(tag, current).then(|| tag.to_owned());
+    if enabled {
+        stored
+            .and_then(pick)
+            .or_else(|| manual_found.and_then(pick))
+    } else {
+        manual_found.and_then(pick)
+    }
+}
+
+/// Index of the first window that is not closed, in a list of closed flags.
+fn first_live_window(closed: &[bool]) -> Option<usize> {
+    closed.iter().position(|closed| !closed)
+}
+
 /// Shared by all windows.
 pub(super) struct UpdateShared {
     notice: RefCell<UpdateNotice>,
@@ -122,6 +157,19 @@ pub(super) struct UpdateShared {
     focus: Cell<bool>,
     /// The latest manual "Check for updates" outcome.
     manual: RefCell<ManualCheck>,
+    /// A release tag found by a manual check in this session. Kept apart
+    /// from the toggle-gated stored notice so the manual flow (progress,
+    /// Cancel, failure text) stays visible when automatic checks are off.
+    manual_available: RefCell<Option<String>>,
+    /// The version whose installer is being downloaded, so a failure can
+    /// name it without re-deriving it from the (maybe absent) notice.
+    install_version: RefCell<Option<update::Version>>,
+    // Receivers live in the shared state, not on the window that started
+    // the work, so a check/download survives that window closing: any
+    // other live window can take over polling (see `handoff_update_polling`).
+    auto_rx: RefCell<Option<Receiver<Option<UpdateNotice>>>>,
+    manual_rx: RefCell<Option<Receiver<ManualCheckMsg>>>,
+    download_rx: RefCell<Option<Receiver<DownloadMsg>>>,
 }
 
 impl UpdateShared {
@@ -134,18 +182,25 @@ impl UpdateShared {
             cancel: RefCell::default(),
             focus: Cell::new(false),
             manual: RefCell::default(),
+            manual_available: RefCell::default(),
+            install_version: RefCell::default(),
+            auto_rx: RefCell::default(),
+            manual_rx: RefCell::default(),
+            download_rx: RefCell::default(),
         }
+    }
+
+    fn check_pending(&self) -> bool {
+        self.auto_rx.borrow().is_some() || self.manual_rx.borrow().is_some()
     }
 }
 
-/// The window that started the check (or the download) polls its result.
+/// Per-window poll timers. The receivers they poll live in `UpdateShared`,
+/// so whichever live window's timer fires can drain them.
 #[derive(Default)]
 pub(super) struct UpdateCheck {
-    rx: Option<Receiver<Option<UpdateNotice>>>,
     timer: Timer,
-    download_rx: Option<Receiver<DownloadMsg>>,
     download_timer: Timer,
-    manual_rx: Option<Receiver<ManualCheckMsg>>,
 }
 
 impl Browser {
@@ -171,7 +226,24 @@ impl Browser {
         if spawned.is_err() {
             return;
         }
-        self.update_check.rx = Some(rx);
+        *self.updates.auto_rx.borrow_mut() = Some(rx);
+        self.arm_check_timer();
+    }
+
+    /// Poll the shared check receivers; re-arms this window's timer while
+    /// work is still pending, so polling continues on whichever window
+    /// picked it up (including after the starting window closed).
+    pub(super) fn poll_update_check(&mut self, _window: &AppWindow) {
+        self.poll_auto_check();
+        self.poll_manual_check();
+        if self.updates.check_pending() {
+            self.arm_check_timer();
+        } else {
+            self.update_check.timer.stop();
+        }
+    }
+
+    fn arm_check_timer(&self) {
         let dispatch = self.dispatch.clone();
         self.update_check
             .timer
@@ -180,31 +252,69 @@ impl Browser {
             });
     }
 
-    pub(super) fn poll_update_check(&mut self, _window: &AppWindow) {
-        self.poll_auto_check();
-        self.poll_manual_check();
-        if self.update_check.rx.is_none() && self.update_check.manual_rx.is_none() {
-            self.update_check.timer.stop();
+    fn arm_download_timer(&self) {
+        let dispatch = self.dispatch.clone();
+        self.update_check
+            .download_timer
+            .start(TimerMode::Repeated, POLL, move || {
+                dispatch.send(Action::UpdateDownloadPoll);
+            });
+    }
+
+    /// A window is closing while a check or download is pending: hand the
+    /// polling to the first other live window. Its poll re-arms its own
+    /// timer, so the work finishes (and broadcasts) from there.
+    pub(super) fn handoff_update_polling(&self) {
+        let check_pending = self.updates.check_pending();
+        let download_pending = self.updates.download_rx.borrow().is_some();
+        if !check_pending && !download_pending {
+            return;
+        }
+        let dispatches: Vec<_> = self
+            .windows
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect();
+        let closed: Vec<bool> = dispatches
+            .iter()
+            .map(|dispatch| match dispatch.browser.upgrade() {
+                // This window is borrowed by the close action, so it reads
+                // as closed here and is never picked.
+                Some(browser) => browser.try_borrow().map_or(true, |other| other.closed),
+                None => true,
+            })
+            .collect();
+        let Some(index) = first_live_window(&closed) else {
+            return;
+        };
+        if check_pending {
+            dispatches[index].send(Action::UpdatePoll);
+        }
+        if download_pending {
+            dispatches[index].send(Action::UpdateDownloadPoll);
         }
     }
 
     fn poll_auto_check(&mut self) {
-        let Some(rx) = &self.update_check.rx else {
-            return;
-        };
-        match rx.try_recv() {
-            Err(TryRecvError::Empty) => return,
-            Ok(Some(notice)) => {
-                if let Err(error) = self.store.set_update_notice(&notice) {
-                    eprintln!("Manul update notice: {error}");
-                }
-                *self.updates.notice.borrow_mut() = notice;
-                self.broadcast_pages(super::pages::PageData::Settings);
+        let received = {
+            let rx = self.updates.auto_rx.borrow();
+            let Some(rx) = rx.as_ref() else { return };
+            match rx.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                Ok(message) => message,
+                Err(TryRecvError::Disconnected) => Option::None,
             }
-            // Not due, switched off, offline or an unusable answer: silent.
-            Ok(None) | Err(TryRecvError::Disconnected) => {}
+        };
+        self.updates.auto_rx.borrow_mut().take();
+        if let Some(notice) = received {
+            if let Err(error) = self.store.set_update_notice(&notice) {
+                eprintln!("Manul update notice: {error}");
+            }
+            *self.updates.notice.borrow_mut() = notice;
+            self.broadcast_pages(super::pages::PageData::Settings);
         }
-        self.update_check.rx = None;
+        // Not due, switched off, offline or an unusable answer: silent.
     }
 
     /// "Check for updates" in Settings: force a check now (no daily
@@ -236,27 +346,23 @@ impl Browser {
             return Ok(());
         }
         *self.updates.manual.borrow_mut() = ManualCheck::Checking;
-        self.update_check.manual_rx = Some(rx);
-        let dispatch = self.dispatch.clone();
-        self.update_check
-            .timer
-            .start(TimerMode::Repeated, POLL, move || {
-                dispatch.send(Action::UpdatePoll);
-            });
+        *self.updates.manual_rx.borrow_mut() = Some(rx);
+        self.arm_check_timer();
         self.broadcast_pages(super::pages::PageData::Settings);
         Ok(())
     }
 
     fn poll_manual_check(&mut self) {
-        let Some(rx) = &self.update_check.manual_rx else {
-            return;
+        let message = {
+            let rx = self.updates.manual_rx.borrow();
+            let Some(rx) = rx.as_ref() else { return };
+            match rx.try_recv() {
+                Ok(message) => message,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => ManualCheckMsg::Failed,
+            }
         };
-        let message = match rx.try_recv() {
-            Ok(message) => message,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => ManualCheckMsg::Failed,
-        };
-        self.update_check.manual_rx = None;
+        self.updates.manual_rx.borrow_mut().take();
         match message {
             ManualCheckMsg::Failed => {
                 *self.updates.manual.borrow_mut() = ManualCheck::Failed;
@@ -271,18 +377,32 @@ impl Browser {
                     notice.available.as_deref(),
                     env!("CARGO_PKG_VERSION"),
                 );
-                let found = notice.available.is_some();
+                let found = notice.available.clone();
+                // Remember a manually found release for this session even
+                // when automatic checks are off, so its install progress
+                // (and Cancel/failure text) has a visible row to live in.
+                *self.updates.manual_available.borrow_mut() = found.clone();
                 *self.updates.notice.borrow_mut() = notice;
+                let (private_windows, active_downloads) = self.quit_impact();
                 match version {
-                    Some(version) => {
+                    // Auto-install only when quitting loses nothing; with
+                    // private windows or running downloads, hold for the
+                    // confirmation row instead of restarting straight away.
+                    Some(version)
+                        if manual_should_auto_install(private_windows, active_downloads) =>
+                    {
                         *self.updates.manual.borrow_mut() = ManualCheck::Idle;
                         if let Err(error) = self.begin_update_install(version) {
                             eprintln!("Manul update: {error}");
                             *self.updates.manual.borrow_mut() = ManualCheck::Failed;
                         }
                     }
+                    Some(_) => {
+                        *self.updates.manual.borrow_mut() = ManualCheck::Ready;
+                        self.updates.focus.set(true);
+                    }
                     None => {
-                        *self.updates.manual.borrow_mut() = if found {
+                        *self.updates.manual.borrow_mut() = if found.is_some() {
                             ManualCheck::Available
                         } else {
                             ManualCheck::UpToDate
@@ -294,18 +414,18 @@ impl Browser {
         self.broadcast_pages(super::pages::PageData::Settings);
     }
 
-    /// The newer release to announce, or `None` when checks are off or the
-    /// stored tag is not newer than this build (for example after updating).
+    /// The newer release to announce, or `None` when neither automatic
+    /// checks (on) nor a manual check this session found one, or the tag
+    /// is not newer than this build (for example after updating).
     pub(super) fn update_available(&self) -> Option<String> {
-        if !self.settings.borrow().update_check {
-            return None;
-        }
-        self.updates
-            .notice
-            .borrow()
-            .available
-            .clone()
-            .filter(|tag| update::is_newer(tag, env!("CARGO_PKG_VERSION")))
+        let notice = self.updates.notice.borrow();
+        let manual = self.updates.manual_available.borrow();
+        available_release(
+            self.settings.borrow().update_check,
+            notice.available.as_deref(),
+            manual.as_deref(),
+            env!("CARGO_PKG_VERSION"),
+        )
     }
 
     /// This window may offer "Download & restart to update": an installed
@@ -406,11 +526,22 @@ impl Browser {
                     ManualCheck::Checking => "checking",
                     ManualCheck::UpToDate => "up-to-date",
                     ManualCheck::Available => "available",
+                    ManualCheck::Ready => "ready",
                     ManualCheck::Failed => "failed",
                 },
-                "available": (*self.updates.manual.borrow() == ManualCheck::Available)
-                    .then(|| self.updates.notice.borrow().available.clone())
-                    .flatten(),
+                "available": (matches!(
+                    *self.updates.manual.borrow(),
+                    ManualCheck::Available | ManualCheck::Ready
+                ))
+                .then(|| {
+                    self.updates
+                        .notice
+                        .borrow()
+                        .available
+                        .clone()
+                        .or_else(|| self.updates.manual_available.borrow().clone())
+                })
+                .flatten(),
             },
         })
     }
@@ -458,17 +589,18 @@ impl Browser {
                 let _ = tx.send(DownloadMsg::Done(result));
             })?;
         *self.updates.cancel.borrow_mut() = Some(cancel);
+        *self.updates.install_version.borrow_mut() = Some(version);
+        // A confirmed install supersedes the manual "ready to install" line,
+        // so Settings shows download progress instead.
+        if *self.updates.manual.borrow() == ManualCheck::Ready {
+            *self.updates.manual.borrow_mut() = ManualCheck::Idle;
+        }
         *self.updates.install.borrow_mut() = InstallState::Downloading {
             received: 0,
             total: None,
         };
-        self.update_check.download_rx = Some(rx);
-        let dispatch = self.dispatch.clone();
-        self.update_check
-            .download_timer
-            .start(TimerMode::Repeated, POLL, move || {
-                dispatch.send(Action::UpdateDownloadPoll);
-            });
+        *self.updates.download_rx.borrow_mut() = Some(rx);
+        self.arm_download_timer();
         self.broadcast_pages(super::pages::PageData::Settings);
         Ok(())
     }
@@ -480,33 +612,43 @@ impl Browser {
     }
 
     pub(super) fn poll_update_download(&mut self) {
-        let Some(rx) = &self.update_check.download_rx else {
-            self.update_check.download_timer.stop();
-            return;
-        };
-        let mut next = None;
-        let mut done = None;
-        loop {
-            match rx.try_recv() {
-                Ok(DownloadMsg::Progress(received, total)) => {
-                    next = Some(InstallState::Downloading { received, total });
-                }
-                Ok(DownloadMsg::Done(result)) => {
-                    done = Some(result);
-                    break;
-                }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    done = Some(Err(DownloadError::Io));
-                    break;
+        let drained = {
+            let rx = self.updates.download_rx.borrow();
+            let Some(rx) = rx.as_ref() else {
+                self.update_check.download_timer.stop();
+                return;
+            };
+            let mut next = None;
+            let mut done = None;
+            loop {
+                match rx.try_recv() {
+                    Ok(DownloadMsg::Progress(received, total)) => {
+                        next = Some(InstallState::Downloading { received, total });
+                    }
+                    Ok(DownloadMsg::Done(result)) => {
+                        done = Some(result);
+                        break;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        done = Some(Err(DownloadError::Io));
+                        break;
+                    }
                 }
             }
-        }
+            (next, done)
+        };
+        let (next, done) = drained;
+        let mut next = next;
         if let Some(result) = done {
-            self.update_check.download_rx = None;
+            self.updates.download_rx.borrow_mut().take();
             self.update_check.download_timer.stop();
             self.updates.cancel.borrow_mut().take();
             next = Some(self.finish_update_download(result));
+        } else if self.updates.download_rx.borrow().is_some() {
+            // Still downloading on this (possibly newly handed-off) window:
+            // keep polling from here.
+            self.arm_download_timer();
         }
         let Some(next) = next else {
             return;
@@ -544,8 +686,12 @@ impl Browser {
             }
             Err(DownloadError::Cancelled) => InstallState::Idle,
             Err(error) => {
-                let tag = self.update_available().unwrap_or_default();
-                let name = update::parse_version(&tag)
+                // Name the version actually being installed, recorded when
+                // the download began, never re-derived from the notice.
+                let name = self
+                    .updates
+                    .install_version
+                    .borrow()
                     .map(update::installer_name)
                     .unwrap_or_default();
                 InstallState::Failed(error.message(&name))
@@ -606,5 +752,52 @@ mod tests {
             manual_install_version(true, false, Some("garbage"), "0.1.11"),
             None
         );
+    }
+
+    #[test]
+    fn a_manually_found_release_counts_even_with_automatic_checks_off() {
+        // Toggle off: only the manual find counts.
+        assert_eq!(
+            available_release(false, Some("v0.2.0"), None, "0.1.11"),
+            None
+        );
+        assert_eq!(
+            available_release(false, None, Some("v0.2.0"), "0.1.11").as_deref(),
+            Some("v0.2.0")
+        );
+        // Toggle on: the stored notice counts, manual is the fallback.
+        assert_eq!(
+            available_release(true, Some("v0.2.0"), None, "0.1.11").as_deref(),
+            Some("v0.2.0")
+        );
+        assert_eq!(
+            available_release(true, None, Some("v0.2.0"), "0.1.11").as_deref(),
+            Some("v0.2.0")
+        );
+        // Nothing newer than this build is ever announced.
+        assert_eq!(
+            available_release(true, Some("v0.1.11"), None, "0.1.11"),
+            None
+        );
+        assert_eq!(
+            available_release(false, None, Some("v0.1.10"), "0.1.11"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_manual_check_auto_installs_only_when_quitting_loses_nothing() {
+        assert!(manual_should_auto_install(0, 0));
+        assert!(!manual_should_auto_install(1, 0));
+        assert!(!manual_should_auto_install(0, 1));
+        assert!(!manual_should_auto_install(2, 3));
+    }
+
+    #[test]
+    fn update_polling_hands_off_to_the_first_live_window() {
+        assert_eq!(first_live_window(&[true, false, false]), Some(1));
+        assert_eq!(first_live_window(&[false, true]), Some(0));
+        assert_eq!(first_live_window(&[true, true]), None);
+        assert_eq!(first_live_window(&[]), None);
     }
 }

@@ -453,6 +453,7 @@ impl SessionStore {
         }
         Self::reconcile_history(&tx)?;
         tx.commit()?;
+        self.checkpoint();
         Ok(())
     }
 
@@ -725,6 +726,23 @@ mod tests {
         let after = raw_bytes(&path);
         assert!(!contains(&after, "secure-delete-marker-7d41"));
         assert!(!contains(&after, "Marker title 7d41"));
+    }
+
+    #[test]
+    fn deleted_visit_urls_are_gone_from_the_database_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("manul.db");
+        let store = SessionStore::open(&path).unwrap();
+        let marker = "https://secure-delete-visit-9e2c.example/page";
+        store
+            .record_visit(marker, "Visit marker 9e2c", 1_000)
+            .unwrap();
+        assert!(contains(&raw_bytes(&path), "secure-delete-visit-9e2c"));
+        let visit_id = store.history("", None, 1).unwrap()[0].visit_id;
+        store.delete_visits(&[visit_id]).unwrap();
+        let after = raw_bytes(&path);
+        assert!(!contains(&after, "secure-delete-visit-9e2c"));
+        assert!(!contains(&after, "Visit marker 9e2c"));
     }
 
     fn store() -> SessionStore {

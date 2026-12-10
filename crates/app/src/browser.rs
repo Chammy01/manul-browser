@@ -22,6 +22,7 @@
 //! Workers must not edit this file; ask the Lead for seam changes.
 
 mod autodelete;
+mod bookmark_export;
 mod bookmark_import;
 mod containers;
 mod dashboard;
@@ -289,6 +290,8 @@ enum Action {
     NotifyPages(pages::PageData),
     /// Another window cleared history: drop cached favicons the store no longer has.
     FaviconsCleared,
+    /// Another window cleared history: drop in-memory recently closed tabs.
+    ClosedTabsCleared,
     TileIconsReady,
     // ---- M8 ----
     Find(find::FindAction),
@@ -725,6 +728,7 @@ impl Browser {
             Action::NotifyPages(data) => self.notify_pages(&window, data)?,
             Action::ApplyTheme => self.apply_theme()?,
             Action::FaviconsCleared => self.favicons_store_changed(),
+            Action::ClosedTabsCleared => self.persist.forget_closed_tabs(),
             Action::TileIconsReady => self.install_tile_icons()?,
             Action::Find(action) => self.find_action(&window, action)?,
             Action::Tabs(action) => self.tabs_action(&window, action)?,
@@ -868,6 +872,9 @@ impl Browser {
                 self.save()?;
                 window.hide()?;
                 self.closed = true;
+                // Work started here (manual check / update download) lives
+                // in shared state: hand its polling to a live window.
+                self.handoff_update_polling();
                 // Destroy this window's WebViews now: other windows may keep the
                 // app running, and InPrivate data is discarded only once every
                 // private WebView is gone.

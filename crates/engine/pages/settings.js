@@ -159,6 +159,10 @@ function renderUpdate(update) {
     checkStatus.textContent = manual.available
       ? `${manual.available} is available — open the release page below to update.`
       : 'A newer version is available — open the release page below to update.';
+  } else if (manual.state === 'ready') {
+    checkStatus.textContent = manual.available
+      ? `${manual.available} is ready to install — confirm below. Manul will close, update, and reopen.`
+      : 'An update is ready to install — confirm below. Manul will close, update, and reopen.';
   } else if (busy) {
     checkStatus.textContent = 'Updating… Manul will restart when the download is verified.';
   } else {

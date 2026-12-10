@@ -33,8 +33,11 @@ use windows::{
             },
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
         },
-        UI::WindowsAndMessaging::WTS_SESSION_LOCK,
-        UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SetForegroundWindow},
+        UI::WindowsAndMessaging::{
+            ASFW_ANY, AllowSetForegroundWindow, PBT_APMSUSPEND, SetForegroundWindow,
+            WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_DISCONNECT,
+            WTS_SESSION_LOCK,
+        },
     },
     core::{HSTRING, PCWSTR, w},
 };
@@ -55,10 +58,27 @@ pub enum Unlock {
     Enrolled(VaultMeta),
 }
 
-/// WM_WTSSESSION_CHANGE: a locked Windows session locks (zeroizes) the vault.
-/// Every other session event (unlock, logon, remote connect...) is ignored.
-pub fn lock_on_session_change(vault: &dyn Vault, event: usize) {
-    if event == WTS_SESSION_LOCK as usize {
+/// Whether a window message means the machine is about to be without the
+/// user, so the vault must lock (zeroize `VK`): a Windows session lock or
+/// console/remote disconnect (`WM_WTSSESSION_CHANGE`), or the system
+/// suspending (`WM_POWERBROADCAST` / `PBT_APMSUSPEND`). Every other event
+/// (unlock, logon, connect, resume...) is ignored.
+pub fn should_lock_on_window_message(message: u32, wparam: usize) -> bool {
+    match message {
+        WM_WTSSESSION_CHANGE => matches!(
+            wparam,
+            w if w == WTS_SESSION_LOCK as usize
+                || w == WTS_CONSOLE_DISCONNECT as usize
+                || w == WTS_REMOTE_DISCONNECT as usize
+        ),
+        WM_POWERBROADCAST => wparam == PBT_APMSUSPEND as usize,
+        _ => false,
+    }
+}
+
+/// Lock the vault if `message`/`wparam` should (see above).
+pub fn lock_on_window_message(vault: &dyn Vault, message: u32, wparam: usize) {
+    if should_lock_on_window_message(message, wparam) {
         vault.lock();
     }
 }
@@ -718,23 +738,50 @@ mod tests {
     }
 
     #[test]
-    fn only_the_session_lock_event_locks_the_vault() {
-        use windows::Win32::UI::WindowsAndMessaging::{WTS_SESSION_LOGON, WTS_SESSION_UNLOCK};
+    fn lock_disconnect_and_suspend_events_lock_the_vault() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            PBT_APMRESUMEAUTOMATIC, WTS_CONSOLE_CONNECT, WTS_SESSION_LOGON, WTS_SESSION_UNLOCK,
+        };
         let (_, vault) = v1_store(0);
         let meta = enrol(&vault);
         vault.load_meta(Some(meta.clone()));
         // Unlock events never unlock a locked vault.
-        lock_on_session_change(&vault, WTS_SESSION_UNLOCK as usize);
+        lock_on_window_message(&vault, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK as usize);
         assert_eq!(vault.status(), VaultStatus::V2Locked);
         // Other events leave an unlocked vault unlocked.
         let (_, vk) = core::create([5; 16], &[9; 256], "Manul.Vault.t", 2).unwrap();
-        vault.0.borrow_mut().adopt(meta, vk, Instant::now());
+        vault.0.borrow_mut().adopt(meta.clone(), vk, Instant::now());
         assert_ne!(vault.status(), VaultStatus::V2Locked);
-        for event in [WTS_SESSION_UNLOCK, WTS_SESSION_LOGON] {
-            lock_on_session_change(&vault, event as usize);
+        for event in [WTS_SESSION_UNLOCK, WTS_SESSION_LOGON, WTS_CONSOLE_CONNECT] {
+            lock_on_window_message(&vault, WM_WTSSESSION_CHANGE, event as usize);
             assert_ne!(vault.status(), VaultStatus::V2Locked);
         }
-        lock_on_session_change(&vault, WTS_SESSION_LOCK as usize);
+        lock_on_window_message(&vault, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK as usize);
+        assert_eq!(vault.status(), VaultStatus::V2Locked);
+        // Console and remote disconnects lock too.
+        for event in [WTS_CONSOLE_DISCONNECT, WTS_REMOTE_DISCONNECT] {
+            let (_, vk) = core::create([5; 16], &[9; 256], "Manul.Vault.t", 2).unwrap();
+            vault.0.borrow_mut().adopt(meta.clone(), vk, Instant::now());
+            lock_on_window_message(&vault, WM_WTSSESSION_CHANGE, event as usize);
+            assert_eq!(vault.status(), VaultStatus::V2Locked, "{event}");
+        }
+        // The pure decision: suspend locks, resume and other messages do not.
+        assert!(should_lock_on_window_message(
+            WM_POWERBROADCAST,
+            PBT_APMSUSPEND as usize
+        ));
+        assert!(!should_lock_on_window_message(
+            WM_POWERBROADCAST,
+            PBT_APMRESUMEAUTOMATIC as usize
+        ));
+        assert!(!should_lock_on_window_message(
+            WM_WTSSESSION_CHANGE,
+            WTS_SESSION_UNLOCK as usize
+        ));
+        assert!(!should_lock_on_window_message(0, PBT_APMSUSPEND as usize));
+        let (_, vk) = core::create([5; 16], &[9; 256], "Manul.Vault.t", 2).unwrap();
+        vault.0.borrow_mut().adopt(meta, vk, Instant::now());
+        lock_on_window_message(&vault, WM_POWERBROADCAST, PBT_APMSUSPEND as usize);
         assert_eq!(vault.status(), VaultStatus::V2Locked);
     }
 

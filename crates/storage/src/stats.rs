@@ -295,6 +295,21 @@ impl SessionStore {
         prune_domains(&self.conn, now)
     }
 
+    /// Clear per-site blocked-domain rows at or after `since` (all of them
+    /// when `None`), keeping the aggregate hourly/lifetime counters. Rows
+    /// are bucketed by whole UTC day, so honouring `since` at day
+    /// granularity may also drop earlier counts from that same day.
+    pub fn clear_blocked_domains(&self, since: Option<i64>) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM blocked_domains WHERE ?1 IS NULL OR day >= ?1",
+            [since.map(|at| at.div_euclid(DAY))],
+        )?;
+        tx.commit()?;
+        self.checkpoint();
+        Ok(())
+    }
+
     /// Clear the v7 tables and reset the lifetime blocked counter atomically.
     pub fn clear_stats(&self) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
@@ -481,6 +496,39 @@ mod tests {
         assert_eq!(all().series[0].blocked, 20);
         store.record_stats(DAY, &delta(70)).unwrap();
         assert_eq!(all().tally.blocked, 90);
+    }
+
+    #[test]
+    fn clearing_blocked_domains_honours_since_and_keeps_aggregates() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let mut data = StatsDelta::default();
+        data.record_block(Some("old.example.com"));
+        store.record_stats(10 * DAY, &data).unwrap();
+        let mut data = StatsDelta::default();
+        data.record_block(Some("new.example.com"));
+        store.record_stats(20 * DAY, &data).unwrap();
+        store.add_blocked_requests(5).unwrap();
+        store.clear_blocked_domains(Some(15 * DAY)).unwrap();
+        let summary = store.stats_summary(StatsRange::All, 25 * DAY, 0).unwrap();
+        assert_eq!(
+            summary
+                .domains
+                .iter()
+                .map(|d| d.domain.as_str())
+                .collect::<Vec<_>>(),
+            ["example.com"]
+        );
+        // Aggregate counters are untouched by a per-site clear.
+        assert_eq!(summary.tally.blocked, 5);
+        assert_eq!(store.blocked_requests().unwrap(), 5);
+        store.clear_blocked_domains(None).unwrap();
+        assert!(
+            store
+                .stats_summary(StatsRange::All, 25 * DAY, 0)
+                .unwrap()
+                .domains
+                .is_empty()
+        );
     }
 
     #[test]

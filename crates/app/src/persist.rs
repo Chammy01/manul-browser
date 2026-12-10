@@ -60,6 +60,12 @@ impl Persist {
         Ok(())
     }
 
+    /// Drop this window's in-memory recently closed tabs (private windows).
+    /// Normal windows keep theirs in the store, which the caller clears.
+    pub fn forget_closed_tabs(&self) {
+        self.closed_tabs.borrow_mut().clear();
+    }
+
     pub fn pop_closed_tab(&self) -> Result<Option<TabRecord>> {
         if self.private {
             return Ok(self.closed_tabs.borrow_mut().pop());

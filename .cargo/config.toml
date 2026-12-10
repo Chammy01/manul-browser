@@ -2,5 +2,16 @@
 # tools/check-cfg.ps1, which build.ps1 runs). An RUSTFLAGS environment variable
 # overrides this file, so build.ps1 verifies the result instead of trusting it.
 # rustc instruments the code; the linker flag emits the guard function table.
+#
+# Wave 1 S6: /DEPENDENTLOADFLAG:0x800 (LOAD_LIBRARY_SEARCH_SYSTEM32) so DLLs
+# imported at load time resolve only from System32, never the app directory
+# (DLL planting). Verified against a release PE import table (39 imports, no
+# delay-loads): every import is a System32/KnownDLL/ApiSet DLL (kernel32,
+# user32, bcrypt, dwrite, api-ms-win-*, VCRUNTIME140[_1], ...). No DLL is
+# shipped next to manul.exe (the installer and portable zip contain only
+# manul.exe + LICENSE/README), WebView2Loader.dll is not imported (WebView2
+# activates via COM), and VCRUNTIME140*.dll already resolve from System32
+# today since nothing is shipped beside the exe -- so 0x800, not 0xA00.
+# tools/check-cfg.ps1 verifies the flag in the release exe.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "control-flow-guard", "-C", "link-arg=/GUARD:CF"]
+rustflags = ["-C", "control-flow-guard", "-C", "link-arg=/GUARD:CF", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]

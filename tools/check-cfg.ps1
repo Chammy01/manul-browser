@@ -24,3 +24,10 @@ $instrumented = ($flags -band 0x100) -ne 0   # IMAGE_GUARD_CF_INSTRUMENTED
 $table = ($flags -band 0x400) -ne 0          # IMAGE_GUARD_CF_FUNCTION_TABLE_PRESENT
 "{0}: GuardFlags=0x{1:X} CF_INSTRUMENTED={2} CF_FUNCTION_TABLE_PRESENT={3}" -f (Split-Path $Exe -Leaf), $flags, $instrumented, $table
 if (-not ($instrumented -and $table)) { Write-Error 'Control Flow Guard is not enabled in this binary.'; exit 1 }
+# Wave 1 S6: DependentLoadFlags (u16 at +0x4E in the 64-bit load config) must
+# carry LOAD_LIBRARY_SEARCH_SYSTEM32 (0x800), set via /DEPENDENTLOADFLAG:0x800
+# in .cargo/config.toml, so load-time imports resolve only from System32.
+if ($dir.Size -lt 0x50) { Write-Error 'Load config too small for DependentLoadFlags.'; exit 1 }
+$dependentLoadFlags = [BitConverter]::ToUInt16($bytes, $offset + 0x4E)
+"{0}: DependentLoadFlags=0x{1:X} SYSTEM32={2}" -f (Split-Path $Exe -Leaf), $dependentLoadFlags, (($dependentLoadFlags -band 0x800) -ne 0)
+if (($dependentLoadFlags -band 0x800) -eq 0) { Write-Error 'Dependent load flag 0x800 (System32 only) is missing in this binary.'; exit 1 }
