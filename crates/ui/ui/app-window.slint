@@ -153,6 +153,8 @@ export component AppWindow inherits Window {
     in property <float> download-progress;
     out property <length> address-x: address-box.absolute-position.x;
     out property <length> address-w: address-box.width;
+    out property <length> address-y: address-box.absolute-position.y;
+    out property <length> address-h: address-box.height;
     // v0.1.10 address suggestions: Rust owns the list and the highlight; the
     // popup never takes focus, so the arrows and Enter are handled here.
     in property <bool> suggest-open;

@@ -623,6 +623,7 @@ impl Browser {
 
         let dispatcher = self.dispatch.clone();
         let focus_stamp = self.focus_stamp.clone();
+        let suggest_window = window.as_weak();
         window.window().on_winit_window_event(move |window, event| {
             match event {
                 WindowEvent::Focused(true) => {
@@ -659,6 +660,39 @@ impl Browser {
                     ..
                 } => {
                     dispatcher.send(Action::HoverCard(hovercard::HoverAction::Dismiss));
+                    // A press in the address box renews the intent to show
+                    // suggestions; a press anywhere else on the chrome is a
+                    // background click and dismisses them at once. Either
+                    // way the physical popup is reconciled with the
+                    // visibility reducer, so a stranded popup HWND heals on
+                    // the next click instead of surviving indefinitely.
+                    let on_address = suggest_window.upgrade().is_some_and(|app| {
+                        let mut cursor = POINT::default();
+                        if unsafe { GetCursorPos(&mut cursor) }.is_err() {
+                            return false;
+                        }
+                        let geometry = app.window().with_winit_window(|native| {
+                            native
+                                .inner_position()
+                                .ok()
+                                .map(|origin| (origin, native.scale_factor()))
+                        });
+                        let Some((origin, scale)) = geometry.flatten() else {
+                            return false;
+                        };
+                        let physical = |logical: f32| (f64::from(logical) * scale).round() as i32;
+                        let x = cursor.x - origin.x;
+                        let y = cursor.y - origin.y;
+                        (physical(app.get_address_x())
+                            ..physical(app.get_address_x() + app.get_address_w()))
+                            .contains(&x)
+                            && (physical(app.get_address_y())
+                                ..physical(app.get_address_y() + app.get_address_h()))
+                                .contains(&y)
+                    });
+                    dispatcher.send(Action::Suggest(suggest::SuggestAction::Reconcile(
+                        on_address,
+                    )));
                     focus_chrome(window);
                 }
                 _ => {}
@@ -813,6 +847,12 @@ impl Browser {
             }
             Action::Drag => {
                 self.hide_panel()?;
+                // The drag pumps a modal OS loop that freezes this event
+                // loop, so the popup cannot follow, fade, or hide until it
+                // ends. Take it off screen synchronously first (as with
+                // the panel above) instead of leaving it stranded at the
+                // position where it opened.
+                self.hide_suggest_now(&window);
                 if let Some(result) = window
                     .window()
                     .with_winit_window(|native| native.drag_window())
@@ -822,6 +862,7 @@ impl Browser {
             }
             Action::CloseWindow => {
                 self.hide_panel()?;
+                self.hide_suggest(&window);
                 self.save_timer.stop();
                 // A save failure should leave the browser open to allow another attempt.
                 self.save()?;

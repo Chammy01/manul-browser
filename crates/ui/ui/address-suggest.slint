@@ -26,8 +26,17 @@ export struct SuggestRow {
 export component AddressSuggest inherits Window {
     title: "Manul Address Suggestions";
     no-frame: true;
-    width: 560px;
-    height: root.row-count * 38px + 12px;
+    // Rust owns the popup width via `popup-width` (set to the address
+    // field's width in `place_suggest`, so the popup spans the full field).
+    // A constant `width:` binding would be re-applied by Slint every frame
+    // and shrink the window back, overriding Rust's `set_size`.
+    in property <length> popup-width: 560px;
+    width: root.popup-width;
+    // Rust owns the popup size (`place_suggest` sets it before every show).
+    // No height binding to `row-count`: a Slint-driven resize would land
+    // after Rust re-marks the window no-activate/owned and winit's rewrite
+    // of the extended styles would silently drop both.
+    height: 164px;
     background: transparent;
     default-font-family: Theme.font-ui;
 

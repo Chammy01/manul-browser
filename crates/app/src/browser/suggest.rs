@@ -188,6 +188,11 @@ pub(super) enum SuggestAction {
     Dismiss,
     /// The main window moved or resized: keep the popup aligned under it.
     Reposition,
+    /// A press landed on the main window; `true` when it was inside the
+    /// address box. Reconciles the physical popup with the reducer so a
+    /// stranded HWND (visible but thought closed, or vice versa) heals on
+    /// the next click instead of only on a fresh focus gain.
+    Reconcile(bool),
 }
 
 /// The next highlight for an arrow key. The cycle is
@@ -225,6 +230,26 @@ fn mark_noactivate(owner: &AppWindow, popup: &AddressSuggest) {
             SetWindowLongPtrW(card, GWLP_HWNDPARENT, owner.0 as isize);
             let style = GetWindowLongPtrW(card, GWL_EXSTYLE);
             SetWindowLongPtrW(card, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+        }
+    }
+}
+
+/// Append-only trace of suggest events, enabled by setting
+/// `MANUL_SUGGEST_LOG` to a file path. Off by default; exists so a
+/// single-vs-double-click difference can be read off the exact event
+/// sequence instead of guessed at.
+fn suggest_debug_log(message: &str) {
+    if let Ok(path) = std::env::var("MANUL_SUGGEST_LOG") {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let millis = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis());
+            let _ = writeln!(file, "{millis} {message}");
         }
     }
 }
@@ -281,6 +306,24 @@ impl Browser {
         window: &AppWindow,
         action: SuggestAction,
     ) -> AppResult {
+        let name = match &action {
+            SuggestAction::AddressFocus(focused) => format!("AddressFocus({focused})"),
+            SuggestAction::WindowActive(active) => format!("WindowActive({active})"),
+            SuggestAction::DeactivationExpired(epoch) => {
+                format!("DeactivationExpired({epoch})")
+            }
+            SuggestAction::Edited(text) => format!("Edited({text:?})"),
+            SuggestAction::Move(delta) => format!("Move({delta})"),
+            SuggestAction::Activate(index) => format!("Activate({index:?})"),
+            SuggestAction::Remove(index) => format!("Remove({index})"),
+            SuggestAction::Dismiss => "Dismiss".into(),
+            SuggestAction::Reposition => "Reposition".into(),
+            SuggestAction::Reconcile(on_address) => format!("Reconcile({on_address})"),
+        };
+        suggest_debug_log(&format!(
+            "action {name} state={:?} open={}",
+            self.suggest.visibility, self.suggest.open
+        ));
         match action {
             SuggestAction::AddressFocus(true) => {
                 self.apply_suggest_visibility(window, SuggestVisibilityEvent::AddressFocus(true));
@@ -305,8 +348,35 @@ impl Browser {
             SuggestAction::Dismiss => {
                 self.apply_suggest_visibility(window, SuggestVisibilityEvent::Dismiss);
             }
-            SuggestAction::Reposition if self.suggest.open => {
-                self.place_suggest(window);
+            SuggestAction::Reposition => {
+                // Follow the window even from a desynced state: the HWND may
+                // be visible while `open` says otherwise.
+                let shown = self.suggest.open
+                    || self
+                        .suggest
+                        .popup
+                        .as_ref()
+                        .is_some_and(|popup| popup.get_open());
+                if shown {
+                    self.place_suggest(window);
+                }
+            }
+            SuggestAction::Reconcile(on_address) => {
+                if on_address {
+                    // A press in the field is renewed intent even when the
+                    // field never lost Slint focus (so no focus-gain event
+                    // is coming to reopen a dismissed popup), and it cancels
+                    // any pending deactivation hide from the show blip.
+                    self.apply_suggest_visibility(
+                        window,
+                        SuggestVisibilityEvent::AddressFocus(true),
+                    );
+                } else {
+                    // A press anywhere else on the chrome is an explicit
+                    // background click: dismiss now, no grace wait.
+                    self.apply_suggest_visibility(window, SuggestVisibilityEvent::Dismiss);
+                }
+                self.reconcile_suggest(window)?;
             }
             SuggestAction::Move(delta) if self.suggest.open => {
                 let selected = step(self.suggest.selected, delta, self.suggest.entries.len());
@@ -474,6 +544,34 @@ impl Browser {
         self.show_suggest(window, rows)
     }
 
+    /// Shows the popup window and undoes the activation theft that showing
+    /// can still cause at the `ShowWindow` instant: winit rewrites the
+    /// extended styles from its own flags during show, so the no-activate
+    /// marking done in `place_suggest` may not be in effect at that exact
+    /// moment, and re-marking afterwards is too late to prevent it. When
+    /// the address field was focused, activation and Slint field focus are
+    /// restored synchronously here (the resulting focus-gain event cancels
+    /// the pending deactivation hide) instead of leaving the popup to die
+    /// at grace expiry — which is why a second click, whose press found
+    /// the popup already shown and skipped `show()` entirely, used to be
+    /// the only click that kept it open.
+    fn show_popup_hwnd(&self, window: &AppWindow) -> AppResult {
+        let popup = self.suggest.popup.as_ref().expect("suggest popup created");
+        popup.show()?;
+        let popup = self.suggest.popup.as_ref().expect("suggest popup created");
+        mark_noactivate(window, popup);
+        popup.window().with_winit_window(|native| {
+            use slint::winit_030::winit::platform::windows::WindowExtWindows;
+            native.set_skip_taskbar(true);
+        });
+        suggest_debug_log("show_popup_hwnd: shown");
+        if self.suggest.visibility.address_focused {
+            super::focus_chrome(window.window());
+            window.invoke_focus_address_bar();
+        }
+        Ok(())
+    }
+
     fn show_suggest(&mut self, window: &AppWindow, rows: Vec<SuggestRow>) -> AppResult {
         if self.suggest.popup.is_none() {
             let popup = AddressSuggest::new()?;
@@ -493,23 +591,20 @@ impl Browser {
             self.suggest.popup = Some(popup);
         }
         let popup = self.suggest.popup.as_ref().expect("suggest popup created");
-        self.suggest.closing.stop();
         popup.set_row_count(rows.len() as i32);
         popup.set_rows(ModelRc::new(VecModel::from(rows)));
         popup.set_selected(-1);
         if !self.place_suggest(window) {
+            // Placement failed (e.g. owner minimized): do not strand a
+            // fading-out HWND by stopping its hide timer. Run the
+            // idempotent hide instead so the window always ends hidden.
+            suggest_debug_log("show_suggest: placement failed, hiding");
+            self.hide_suggest(window);
             return Ok(());
         }
+        self.suggest.closing.stop();
         if !self.suggest.open {
-            // `place_suggest` has just marked the popup no-activate; mark it
-            // again after the show in case showing rewrote the styles.
-            popup.show()?;
-            let popup = self.suggest.popup.as_ref().expect("suggest popup created");
-            mark_noactivate(window, popup);
-            popup.window().with_winit_window(|native| {
-                use slint::winit_030::winit::platform::windows::WindowExtWindows;
-                native.set_skip_taskbar(true);
-            });
+            self.show_popup_hwnd(window)?;
             self.suggest.open = true;
         }
         popup.set_open(true);
@@ -530,6 +625,10 @@ impl Browser {
             return false;
         };
         let width = window.get_address_w().max(280.0);
+        // Drive the Slint width binding too, or the next frame sync would
+        // shrink the popup back to its default width instead of spanning
+        // the full address field.
+        popup.set_popup_width(width);
         popup.window().set_size(LogicalSize::new(
             width,
             popup.get_row_count() as f32 * 38.0 + 12.0,
@@ -542,10 +641,13 @@ impl Browser {
         true
     }
 
+    /// Forces the physical popup toward the reducer's hidden state. Safe to
+    /// call any number of times: unlike a guarded hide it also drains a
+    /// stranded HWND whose `open` flag was already cleared (visible window,
+    /// opacity-0 content, no timer running), which would otherwise float
+    /// on screen forever.
     pub(super) fn hide_suggest(&mut self, window: &AppWindow) {
-        if !self.suggest.open {
-            return;
-        }
+        suggest_debug_log("hide_suggest");
         self.suggest.open = false;
         self.suggest.selected = None;
         window.set_suggest_open(false);
@@ -554,6 +656,23 @@ impl Browser {
             return;
         };
         // Let the exit transition play, then hide (unless it reopened).
+        self.start_exit_animation(popup);
+    }
+
+    /// Hides the popup window synchronously. Used before a window drag:
+    /// the drag runs a modal OS loop that freezes this event loop, so the
+    /// exit animation and timed hide would not run until the drag ends
+    /// and the popup would hang frozen at its opening position meanwhile.
+    pub(super) fn hide_suggest_now(&mut self, window: &AppWindow) {
+        suggest_debug_log("hide_suggest_now");
+        self.hide_suggest(window);
+        self.suggest.closing.stop();
+        if let Some(popup) = &self.suggest.popup {
+            let _ = popup.hide();
+        }
+    }
+
+    fn start_exit_animation(&self, popup: &AddressSuggest) {
         popup.set_open(false);
         let weak = popup.as_weak();
         self.suggest
@@ -565,6 +684,32 @@ impl Browser {
                     let _ = popup.hide();
                 }
             });
+    }
+
+    /// Drives the physical popup (placement, HWND visibility, content
+    /// opacity) to match the reducer, repairing any desync between the
+    /// `open` flag and the actual window. Called on every main-window
+    /// press, so one click in the field re-shows/re-places a stranded
+    /// popup and one click elsewhere drains it.
+    fn reconcile_suggest(&mut self, window: &AppWindow) -> AppResult {
+        if !self.suggest.visibility.visible {
+            self.hide_suggest(window);
+            return Ok(());
+        }
+        let Some(popup) = self.suggest.popup.as_ref() else {
+            return Ok(());
+        };
+        if !self.place_suggest(window) {
+            return Ok(());
+        }
+        self.suggest.closing.stop();
+        if !self.suggest.open {
+            self.show_popup_hwnd(window)?;
+            self.suggest.open = true;
+        }
+        popup.set_open(true);
+        window.set_suggest_open(true);
+        Ok(())
     }
 }
 
@@ -711,6 +856,41 @@ mod tests {
         visibility.apply(SuggestVisibilityEvent::Suggestions(1));
         assert!(visibility.visible);
         visibility.apply(SuggestVisibilityEvent::Suggestions(0));
+        assert!(!visibility.visible);
+    }
+
+    #[test]
+    fn a_refresh_while_a_hide_is_pending_still_hides_on_expiry() {
+        // The X-click theft sequence in reducer terms: activation and field
+        // focus are lost (pending hide), a Remove refresh arrives with
+        // fewer rows, and the expiry must still hide. The physical fix
+        // (no-activate integrity) keeps this sequence from starting; this
+        // pins the reducer side so a refresh can never resurrect it.
+        let mut visibility = focused_with(3);
+        let epoch = visibility
+            .apply(SuggestVisibilityEvent::WindowActive(false))
+            .expect("deactivation begins a pending hide");
+        visibility.apply(SuggestVisibilityEvent::AddressFocus(false));
+        visibility.apply(SuggestVisibilityEvent::Suggestions(2));
+        assert!(visibility.visible, "still visible during the grace");
+        visibility.apply(SuggestVisibilityEvent::DeactivationExpired(epoch));
+        assert!(!visibility.visible);
+    }
+
+    #[test]
+    fn field_focus_loss_after_activation_loss_is_one_pending_hide() {
+        // Show-blip order reversed (field loss reported after activation
+        // loss) still collapses to a single grace-gated hide.
+        let mut visibility = focused_with(2);
+        let epoch = visibility
+            .apply(SuggestVisibilityEvent::WindowActive(false))
+            .expect("deactivation begins a pending hide");
+        assert_eq!(
+            visibility.apply(SuggestVisibilityEvent::AddressFocus(false)),
+            None,
+            "a second pending hide must not be scheduled"
+        );
+        visibility.apply(SuggestVisibilityEvent::DeactivationExpired(epoch));
         assert!(!visibility.visible);
     }
 
