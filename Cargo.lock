@@ -3112,7 +3112,7 @@ dependencies = [
 
 [[package]]
 name = "manul"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -3140,7 +3140,7 @@ dependencies = [
 
 [[package]]
 name = "manul-engine"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "manul-theme",
  "percent-encoding",
@@ -3154,7 +3154,7 @@ dependencies = [
 
 [[package]]
 name = "manul-shields"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "adblock",
  "base64",
@@ -3168,7 +3168,7 @@ dependencies = [
 
 [[package]]
 name = "manul-storage"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "manul-theme",
  "psl",
@@ -3181,11 +3181,11 @@ dependencies = [
 
 [[package]]
 name = "manul-theme"
-version = "0.1.8"
+version = "0.1.9"
 
 [[package]]
 name = "manul-ui"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "manul-theme",
  "slint",
