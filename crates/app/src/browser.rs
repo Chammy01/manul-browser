@@ -868,6 +868,9 @@ impl Browser {
                 self.save()?;
                 window.hide()?;
                 self.closed = true;
+                // Work started here (manual check / update download) lives
+                // in shared state: hand its polling to a live window.
+                self.handoff_update_polling();
                 // Destroy this window's WebViews now: other windows may keep the
                 // app running, and InPrivate data is discarded only once every
                 // private WebView is gone.
