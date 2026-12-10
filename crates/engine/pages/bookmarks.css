@@ -325,7 +325,7 @@ html, body {
   color: var(--ink-dim);
 }
 
-.add-bookmark-btn, .import-bookmark-btn {
+.add-bookmark-btn, .import-bookmark-btn, .export-bookmark-btn {
   height: 34px;
   padding: 0 12px;
   border-radius: calc(8px * var(--round));
@@ -348,14 +348,14 @@ html, body {
   border-color: color-mix(in srgb, var(--brand-blue) 45%, transparent);
 }
 
-.import-bookmark-btn {
+.import-bookmark-btn, .export-bookmark-btn {
   border-color: var(--border-mid);
   background: var(--bg-surface);
   color: var(--ink-primary);
 }
 
-.import-bookmark-btn:hover:not(:disabled) { background: var(--bg-surface-hover); }
-.import-bookmark-btn:disabled { cursor: wait; opacity: .7; }
+.import-bookmark-btn:hover:not(:disabled), .export-bookmark-btn:hover:not(:disabled) { background: var(--bg-surface-hover); }
+.import-bookmark-btn:disabled, .export-bookmark-btn:disabled { cursor: wait; opacity: .7; }
 
 @media (prefers-reduced-motion: no-preference) {
   .folder-item.active.imported {

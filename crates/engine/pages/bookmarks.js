@@ -219,6 +219,23 @@ importButton.addEventListener('click', () => run(async () => {
   }
 }));
 
+const exportButton = byId('exportBookmarksBtn');
+const exportLabel = byId('exportBookmarksLabel');
+exportButton.addEventListener('click', () => run(async () => {
+  exportButton.disabled = true;
+  exportButton.setAttribute('aria-busy', 'true');
+  exportLabel.textContent = 'Exporting...';
+  try {
+    const { cancelled, count } = await request('bookmarks.export', undefined, null);
+    if (cancelled) return;
+    showStatus(`Exported ${count.toLocaleString()} bookmarks.`);
+  } finally {
+    exportButton.disabled = false;
+    exportButton.removeAttribute('aria-busy');
+    exportLabel.textContent = 'Export';
+  }
+}));
+
 byId('addBookmarkBtn').addEventListener('click', () => openBookmark());
 byId('cancelModalBtn').addEventListener('click', () => modal.classList.remove('open'));
 modal.addEventListener('click', (event) => {

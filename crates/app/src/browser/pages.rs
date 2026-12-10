@@ -123,6 +123,9 @@ enum Request {
     /// M7 (W2): import a bookmarks export chosen in a file dialog.
     #[serde(rename = "bookmarks.import")]
     ImportBookmarks,
+    /// Wave 1: export all bookmarks via a native save dialog.
+    #[serde(rename = "bookmarks.export")]
+    ExportBookmarks,
     #[serde(rename = "history.list")]
     History { query: String, before: Option<i64> },
     #[serde(rename = "history.delete")]
@@ -414,6 +417,7 @@ impl Browser {
                 PageData::Bookmarks
             }
             Request::ImportBookmarks => return self.import_bookmarks(window),
+            Request::ExportBookmarks => return self.export_bookmarks(window),
             Request::MoveBookmark { id, folder, index } => {
                 if self
                     .store

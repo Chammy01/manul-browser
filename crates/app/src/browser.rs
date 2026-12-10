@@ -22,6 +22,7 @@
 //! Workers must not edit this file; ask the Lead for seam changes.
 
 mod autodelete;
+mod bookmark_export;
 mod bookmark_import;
 mod containers;
 mod dashboard;
