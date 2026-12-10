@@ -27,10 +27,13 @@ At 10 tabs Manul's five samples ranged 233-281 MiB. Earlier runs on the same mac
 Tabs (pin, mute, drag-reorder, duplicate, sleep), find in page, command palette, bookmarks,
 history, downloads (pause/resume, SHA-256), containers, private windows, Shields (ad and tracker
 blocking), strict DNS-over-HTTPS option, cookie auto-delete, per-site fingerprint protection,
-Element Zapper (`Alt+Shift+Z`), per-tab memory view, crash and hang recovery with session restore.
-Six themes (Settings -> Appearance): Manul Dark (default), Liquid Glass, Kawaii, Sci-Fi, Cozy Cottage
-and Old-School. Each theme has its own new tab page: favorite and recent sites (pin, hide with Undo,
-full keyboard control) over an animated background that pauses 25 s after your last input.
+Element Zapper (`Alt+Shift+Z`), per-tab memory view, crash and hang recovery with session restore,
+and address-bar suggestions with recent searches (never recorded in private windows; toggle and
+clear them in Settings -> Search engine, and Clear browsing data removes them too). Six themes
+(Settings -> Appearance): Manul Dark (default), Liquid Glass, Kawaii, Sci-Fi, Cozy Cottage and
+Old-School. Each theme has its own new tab page: favorite and recent sites (pin, hide with Undo,
+full keyboard control) in a sideways-scrolling strip in five themes (Manul Dark keeps its
+coverflow gallery) over an animated background that pauses 25 s after your last input.
 
 ## Themes
 
@@ -77,7 +80,8 @@ register anything. Release notes: [`docs/release-notes-v0.1.10.md`](docs/release
 
 Saved passwords are encrypted with AES-256-GCM under a random vault key. That key is wrapped by a
 secret that only a Windows Hello approval can produce, and each password is bound to its site and
-username. After you approve Windows Hello once, the key stays in memory for 5 minutes of inactivity.
+username. After you approve Windows Hello once, the key stays in memory for 5 minutes of inactivity,
+and locks at once when Windows locks (Win+L).
 Manul v0.1.9 and earlier cannot open a profile that v0.1.10 has used (the database schema changed again), and
 Manul v0.1.8 and earlier also cannot read passwords after the Windows Hello upgrade. Without Windows Hello on the PC, passwords stay protected by your Windows account only (any program
 running as you can read them), and Manul upgrades them the first time you use Windows Hello for
