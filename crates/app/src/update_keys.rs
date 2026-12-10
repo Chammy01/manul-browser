@@ -11,10 +11,10 @@
 //! repository.
 
 /// The key releases are signed with today.
-pub const CURRENT: &str = "";
+pub const CURRENT: &str = "gr8S6mL+rKibX+9RY4BzAsOi7HVIftus3WEPVWz6Ao8=";
 
 /// The key the next rotation switches to. A signature from either verifies.
-pub const NEXT: &str = "";
+pub const NEXT: &str = "+mjSqtTXaO1jdEEabEmpw0WQwPshu20Cmp2Zr/cbMiw=";
 
 /// The configured keys, `CURRENT` first. Unset (empty) entries are left out.
 pub fn embedded() -> Vec<&'static str> {
