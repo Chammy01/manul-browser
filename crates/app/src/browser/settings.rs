@@ -277,6 +277,8 @@ struct SetRequest {
     trusted_scriptlets: bool,
     #[serde(default = "enabled")]
     update_check: bool,
+    #[serde(default = "enabled")]
+    smartscreen: bool,
 }
 
 fn enabled() -> bool {
@@ -330,6 +332,7 @@ impl SetRequest {
             ask_download: self.ask_download,
             trusted_scriptlets: self.trusted_scriptlets,
             update_check: self.update_check,
+            smartscreen: self.smartscreen,
             theme,
             newtab_motion,
         };
@@ -366,6 +369,7 @@ fn settings_json(settings: &Settings) -> Value {
         "askDownload": settings.ask_download,
         "trustedScriptlets": settings.trusted_scriptlets,
         "updateCheck": settings.update_check,
+        "smartscreen": settings.smartscreen,
         "theme": settings.theme.key(),
         "newtabMotion": settings.newtab_motion,
     })
@@ -554,6 +558,7 @@ mod tests {
             ask_download: false,
             trusted_scriptlets: true,
             update_check: true,
+            smartscreen: true,
         }
     }
 
@@ -641,6 +646,26 @@ mod tests {
         }))
         .unwrap();
         assert!(set.update_check);
+    }
+
+    #[test]
+    fn smartscreen_toggle_maps_and_defaults_on() {
+        let mut off = request("google", "", 5, 30);
+        off.smartscreen = false;
+        assert!(!off.into_settings(ThemeId::Manul, true).unwrap().smartscreen);
+        assert!(
+            request("google", "", 5, 30)
+                .into_settings(ThemeId::Manul, true)
+                .unwrap()
+                .smartscreen
+        );
+        let set: SetRequest = serde_json::from_value(json!({
+            "startup": "restore", "search": "google", "custom": "", "sleep": 5,
+            "discard": 30, "downloadDir": null, "askDownload": false
+        }))
+        .unwrap();
+        assert!(set.smartscreen, "an older page keeps SmartScreen on");
+        assert_eq!(settings_json(&Settings::default())["smartscreen"], true);
     }
 
     #[test]

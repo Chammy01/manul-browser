@@ -137,6 +137,9 @@ impl Shared {
         let theme = settings.borrow().theme;
         manul_engine::theme::set(theme);
         manul_engine::theme::set_motion(settings.borrow().newtab_motion);
+        // v0.1.9: browser arguments are fixed when the shared WebView2
+        // environment is created, so this is read once, before any WebView.
+        manul_engine::set_smartscreen(settings.borrow().smartscreen);
         manul_ui::set_theme(theme);
         let updates = Rc::new(updates::UpdateShared::new(
             store.update_notice()?,

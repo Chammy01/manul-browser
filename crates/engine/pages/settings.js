@@ -9,6 +9,7 @@ const sleepAfter = byId('sleepAfter');
 const discardAfter = byId('discardAfter');
 const askDownload = byId('askDownload');
 const trustedScriptlets = byId('trustedScriptlets');
+const smartscreen = byId('smartscreen');
 const updateCheck = byId('updateCheck');
 const newtabMotion = byId('newtabMotion');
 const stillQuery = matchMedia('(prefers-reduced-motion: reduce)');
@@ -191,6 +192,7 @@ function render(next) {
   byId('resetFolder').hidden = !state.downloadDir;
   askDownload.checked = state.askDownload;
   trustedScriptlets.checked = state.trustedScriptlets;
+  smartscreen.checked = state.smartscreen !== false;
   updateCheck.checked = state.updateCheck;
   newtabMotion.checked = state.newtabMotion !== false;
   renderUpdate(state.update);
@@ -218,6 +220,7 @@ function form(overrides = {}) {
     downloadDir: state.downloadDir,
     askDownload: askDownload.checked,
     trustedScriptlets: trustedScriptlets.checked,
+    smartscreen: smartscreen.checked,
     updateCheck: updateCheck.checked,
     ...overrides,
   };
@@ -289,6 +292,7 @@ sleepAfter.addEventListener('change', () => {
 discardAfter.addEventListener('change', () => save());
 askDownload.addEventListener('change', () => save());
 trustedScriptlets.addEventListener('change', () => save());
+smartscreen.addEventListener('change', () => save());
 updateCheck.addEventListener('change', () => save());
 byId('openRelease').addEventListener('click', () => run(() => request('settings.openRelease')));
 byId('installUpdate').addEventListener('click', () => run(async () => {

@@ -107,6 +107,10 @@ pub struct Settings {
     pub theme: ThemeId,
     /// v0.1.8 Animated new tab; on unless the user turns it off.
     pub newtab_motion: bool,
+    /// v0.1.9: let WebView2 check sites and downloads with Microsoft
+    /// SmartScreen (sends URLs and download hashes to Microsoft). Applies
+    /// after a restart.
+    pub smartscreen: bool,
 }
 
 /// What the last update check found. Kept apart from `Settings`: the user
@@ -132,6 +136,7 @@ impl Default for Settings {
             update_check: true,
             theme: ThemeId::Manul,
             newtab_motion: true,
+            smartscreen: true,
         }
     }
 }
@@ -170,6 +175,7 @@ const KEY_TRUSTED_SCRIPTLETS: &str = "settings.trusted_scriptlets";
 const KEY_UPDATE_CHECK: &str = "settings.update_check";
 const KEY_THEME: &str = "settings.theme";
 const KEY_NEWTAB_MOTION: &str = "settings.newtab_motion";
+const KEY_SMARTSCREEN: &str = "settings.smartscreen";
 const KEY_UPDATE_LAST: &str = "update.last_check";
 const KEY_UPDATE_AVAILABLE: &str = "update.available";
 const KEY_RESTORE_ONCE: &str = "update.restore_once";
@@ -236,6 +242,7 @@ impl SessionStore {
             .and_then(|key| ThemeId::from_key(&key))
             .unwrap_or_default();
         settings.newtab_motion = self.pref(KEY_NEWTAB_MOTION)?.as_deref() != Some("0");
+        settings.smartscreen = self.pref(KEY_SMARTSCREEN)?.as_deref() != Some("0");
         Ok(settings)
     }
 
@@ -333,6 +340,10 @@ impl SessionStore {
             KEY_NEWTAB_MOTION,
             if settings.newtab_motion { "1" } else { "0" },
         )?;
+        self.set_pref(
+            KEY_SMARTSCREEN,
+            if settings.smartscreen { "1" } else { "0" },
+        )?;
         Ok(())
     }
 }
@@ -402,6 +413,7 @@ mod tests {
             update_check: false,
             theme: ThemeId::Retro,
             newtab_motion: false,
+            smartscreen: false,
         };
         store.set_settings(&settings).unwrap();
         assert_eq!(store.settings().unwrap(), settings);
@@ -582,6 +594,27 @@ mod tests {
             store.pref(KEY_NEWTAB_MOTION).unwrap().as_deref(),
             Some("maybe")
         );
+    }
+
+    #[test]
+    fn smartscreen_defaults_on_and_round_trips() {
+        let store = store();
+        assert!(Settings::default().smartscreen);
+        assert!(store.settings().unwrap().smartscreen);
+        for on in [false, true] {
+            let settings = Settings {
+                smartscreen: on,
+                ..Settings::default()
+            };
+            store.set_settings(&settings).unwrap();
+            assert_eq!(
+                store.pref(KEY_SMARTSCREEN).unwrap().as_deref(),
+                Some(if on { "1" } else { "0" })
+            );
+            assert_eq!(store.settings().unwrap().smartscreen, on);
+        }
+        store.set_pref(KEY_SMARTSCREEN, "maybe").unwrap();
+        assert!(store.settings().unwrap().smartscreen, "garbage reads as on");
     }
 
     #[test]

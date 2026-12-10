@@ -42,6 +42,7 @@ use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
     rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 pub use internal::ClearData;
@@ -149,12 +150,25 @@ impl TabProfile {
     }
 }
 
+/// v0.1.9: SmartScreen on (default). Set once at startup, before the shared
+/// WebView2 environment exists; every WebView must use the same arguments.
+static SMARTSCREEN: AtomicBool = AtomicBool::new(true);
+
+pub fn set_smartscreen(on: bool) {
+    SMARTSCREEN.store(on, Ordering::Relaxed);
+}
+
 /// Extra WebView2 browser arguments. Setting them replaces wry's defaults, so
 /// those are repeated here. DoH flags are deliberately absent: the M4 gate
 /// showed WebView2 158 ignores `DnsOverHttps` feature/field-trial flags.
 pub fn browser_arguments() -> String {
+    let features = if SMARTSCREEN.load(Ordering::Relaxed) {
+        "--disable-features=msWebOOUI,msPdfOOUI"
+    } else {
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+    };
     [
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+        features,
         "--autoplay-policy=no-user-gesture-required",
         // Do not expose local/private IPs through WebRTC (Brave's default).
         "--force-webrtc-ip-handling-policy=default_public_interface_only",
@@ -1402,7 +1416,7 @@ mod tests {
 
     use super::{
         DEFAULT_SEARCH_TEMPLATE, TabProfile, accelerator, browser_arguments, display_url, fires_on,
-        is_internal_url, match_shortcut,
+        is_internal_url, match_shortcut, set_smartscreen,
     };
 
     /// VK_Z; WebView2 reports the same virtual key for "z" and "Z".
@@ -1474,10 +1488,22 @@ mod tests {
     #[test]
     fn browser_arguments_keep_wry_defaults_and_add_webrtc_policy() {
         let args = browser_arguments();
-        assert!(args.contains("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"));
+        assert!(args.contains("--disable-features=msWebOOUI,msPdfOOUI"));
         assert!(args.contains("--force-webrtc-ip-handling-policy=default_public_interface_only"));
         assert!(!args.contains("DnsOverHttps"));
         assert_eq!(args.matches("--disable-features").count(), 1);
+    }
+
+    #[test]
+    fn smartscreen_toggle_changes_the_argument_string() {
+        // One test mutates the global; it restores the default at the end.
+        set_smartscreen(true);
+        assert!(!browser_arguments().contains("msSmartScreenProtection"));
+        set_smartscreen(false);
+        let args = browser_arguments();
+        assert!(args.contains("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"));
+        assert_eq!(args.matches("--disable-features").count(), 1);
+        set_smartscreen(true);
     }
 
     #[test]
