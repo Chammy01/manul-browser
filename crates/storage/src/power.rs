@@ -36,7 +36,52 @@ CREATE TABLE user_scripts (
 );
 ";
 
-/// A saved login. `password` is the encrypted blob (DPAPI in the app).
+/// v0.1.9 H2: per-row `vault_version` (1 = DPAPI blob, 2 = AES-256-GCM blob)
+/// and the single `vault_meta` row. Storage never sees keys or plaintext.
+pub(crate) fn migrate_v9(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    // Idempotent: tests (and a restored backup) can re-run it on a v9 shape.
+    let has_column: bool = tx.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('credentials') WHERE name = 'vault_version'",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_column {
+        tx.execute_batch(
+            "ALTER TABLE credentials ADD COLUMN vault_version INTEGER NOT NULL DEFAULT 1;",
+        )?;
+    }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS vault_meta (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            vault_id BLOB NOT NULL,
+            hello_key TEXT NOT NULL,
+            wrapped_vk BLOB NOT NULL,
+            created_at INTEGER NOT NULL
+        );",
+    )
+}
+
+/// The v2 vault's public bookkeeping: everything here is safe to store
+/// (the wrapped key is useless without a Windows Hello approval).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultMeta {
+    pub vault_id: Vec<u8>,
+    pub hello_key: String,
+    pub wrapped_vk: Vec<u8>,
+    pub created_at: i64,
+}
+
+/// Why `migrate_vault_v2` rolled back.
+#[derive(Debug, thiserror::Error)]
+pub enum VaultMigrationError {
+    #[error("{0}")]
+    Storage(#[from] crate::StorageError),
+    #[error("{0}")]
+    Seal(String),
+}
+
+/// A saved login. `password` is the encrypted blob (DPAPI for
+/// `vault_version` 1, AES-256-GCM for 2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Credential {
     pub id: i64,
@@ -46,6 +91,7 @@ pub struct Credential {
     pub created_at: i64,
     pub last_used_at: Option<i64>,
     pub times_used: i64,
+    pub vault_version: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +100,7 @@ pub struct NewCredential<'a> {
     pub username: &'a str,
     pub password: &'a [u8],
     pub created_at: i64,
+    pub vault_version: u8,
 }
 
 /// Result of `save_credential`.
@@ -105,11 +152,12 @@ fn credential(row: &rusqlite::Row<'_>) -> rusqlite::Result<Credential> {
         created_at: row.get(4)?,
         last_used_at: row.get(5)?,
         times_used: row.get(6)?,
+        vault_version: row.get(7)?,
     })
 }
 
 const CREDENTIAL_COLUMNS: &str =
-    "id, origin, username, password, created_at, last_used_at, times_used";
+    "id, origin, username, password, created_at, last_used_at, times_used, vault_version";
 
 fn script(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserScriptRecord> {
     Ok(UserScriptRecord {
@@ -172,25 +220,37 @@ impl SessionStore {
             .optional()?;
         if let Some(id) = existing {
             self.conn.execute(
-                "UPDATE credentials SET password = ?2 WHERE id = ?1",
-                params![id, new.password],
+                "UPDATE credentials SET password = ?2, vault_version = ?3 WHERE id = ?1",
+                params![id, new.password, new.vault_version],
             )?;
             return Ok(SaveOutcome::Updated(id));
         }
         self.conn.execute(
-            "INSERT INTO credentials (origin, username, password, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![new.origin, new.username, new.password, new.created_at],
+            "INSERT INTO credentials (origin, username, password, created_at, vault_version)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                new.origin,
+                new.username,
+                new.password,
+                new.created_at,
+                new.vault_version
+            ],
         )?;
         Ok(SaveOutcome::Added(self.conn.last_insert_rowid()))
     }
 
     /// Edit a saved login (manul://passwords). Fails on a duplicate
     /// (origin, username).
-    pub fn update_credential(&self, id: i64, username: &str, password: &[u8]) -> Result<()> {
+    pub fn update_credential(
+        &self,
+        id: i64,
+        username: &str,
+        password: &[u8],
+        vault_version: u8,
+    ) -> Result<()> {
         self.conn.execute(
-            "UPDATE credentials SET username = ?2, password = ?3 WHERE id = ?1",
-            params![id, username, password],
+            "UPDATE credentials SET username = ?2, password = ?3, vault_version = ?4 WHERE id = ?1",
+            params![id, username, password, vault_version],
         )?;
         Ok(())
     }
@@ -207,6 +267,98 @@ impl SessionStore {
     pub fn delete_credential(&self, id: i64) -> Result<()> {
         self.conn
             .execute("DELETE FROM credentials WHERE id = ?1", [id])?;
+        self.checkpoint();
+        Ok(())
+    }
+
+    // ---- vault v2 (v0.1.9 H2) ---------------------------------------------
+
+    pub fn vault_meta(&self) -> Result<Option<VaultMeta>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT vault_id, hello_key, wrapped_vk, created_at FROM vault_meta WHERE id = 1",
+                [],
+                |row| {
+                    Ok(VaultMeta {
+                        vault_id: row.get(0)?,
+                        hello_key: row.get(1)?,
+                        wrapped_vk: row.get(2)?,
+                        created_at: row.get(3)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Atomically switch the vault to v2: insert `meta` and re-seal every
+    /// `vault_version = 1` row with `seal` (which must also verify its own
+    /// output). Any error rolls everything back, so the rows are all v1 or
+    /// all v2, never mixed. The WAL is truncated afterwards so the old DPAPI
+    /// blobs do not linger.
+    pub fn migrate_vault_v2(
+        &self,
+        meta: &VaultMeta,
+        mut seal: impl FnMut(&Credential) -> std::result::Result<Vec<u8>, String>,
+    ) -> std::result::Result<(), VaultMigrationError> {
+        let storage = crate::StorageError::from;
+        let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+            .map_err(storage)?;
+        transaction
+            .execute(
+                "INSERT INTO vault_meta (id, vault_id, hello_key, wrapped_vk, created_at)
+                 VALUES (1, ?1, ?2, ?3, ?4)",
+                params![
+                    meta.vault_id,
+                    meta.hello_key,
+                    meta.wrapped_vk,
+                    meta.created_at
+                ],
+            )
+            .map_err(storage)?;
+        let rows: Vec<Credential> = {
+            let mut stmt = transaction
+                .prepare(&format!(
+                    "SELECT {CREDENTIAL_COLUMNS} FROM credentials WHERE vault_version = 1"
+                ))
+                .map_err(storage)?;
+            stmt.query_map([], credential)
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)?
+        };
+        for row in rows {
+            let sealed = seal(&row).map_err(VaultMigrationError::Seal)?;
+            transaction
+                .execute(
+                    "UPDATE credentials SET password = ?2, vault_version = 2 WHERE id = ?1",
+                    params![row.id, sealed],
+                )
+                .map_err(storage)?;
+        }
+        let left: i64 = transaction
+            .query_row(
+                "SELECT COUNT(*) FROM credentials WHERE vault_version <> 2",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(storage)?;
+        if left != 0 {
+            return Err(VaultMigrationError::Seal(
+                "The vault migration left mixed rows.".into(),
+            ));
+        }
+        transaction.commit().map_err(storage)?;
+        self.checkpoint();
+        Ok(())
+    }
+
+    /// "Reset vault": delete every saved login and the vault metadata.
+    pub fn reset_vault(&self) -> Result<()> {
+        let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        transaction.execute("DELETE FROM credentials", [])?;
+        transaction.execute("DELETE FROM vault_meta", [])?;
+        transaction.commit()?;
         self.checkpoint();
         Ok(())
     }
@@ -404,7 +556,99 @@ mod tests {
             username,
             password,
             created_at: 10,
+            vault_version: 1,
         }
+    }
+
+    fn meta() -> VaultMeta {
+        VaultMeta {
+            vault_id: vec![7; 16],
+            hello_key: "Manul.Vault.test".into(),
+            wrapped_vk: vec![9; 60],
+            created_at: 11,
+        }
+    }
+
+    #[test]
+    fn schema_9_migration_keeps_rows_and_defaults_to_version_1() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_V5).unwrap();
+        conn.execute(
+            "INSERT INTO credentials (origin, username, password, created_at)
+             VALUES ('https://a.test', 'me', x'0102', 5)",
+            [],
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 8).unwrap();
+        let store = SessionStore::migrate(conn).unwrap();
+        let rows = store.credentials().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].password, [1, 2]);
+        assert_eq!(rows[0].vault_version, 1);
+        assert_eq!(store.vault_meta().unwrap(), None);
+    }
+
+    #[test]
+    fn vault_migration_reseals_every_row_in_one_transaction() {
+        let store = SessionStore::open_in_memory().unwrap();
+        for index in 0..5 {
+            store
+                .save_credential(&new("https://a.test", &format!("u{index}"), b"old"))
+                .unwrap();
+        }
+        store
+            .migrate_vault_v2(&meta(), |row| {
+                Ok([b"new-", row.username.as_bytes()].concat())
+            })
+            .unwrap();
+        let rows = store.credentials().unwrap();
+        assert!(rows.iter().all(|row| row.vault_version == 2));
+        assert_eq!(rows[3].password, b"new-u3");
+        assert_eq!(store.vault_meta().unwrap(), Some(meta()));
+    }
+
+    #[test]
+    fn vault_migration_failure_rolls_back_rows_and_meta() {
+        let store = SessionStore::open_in_memory().unwrap();
+        for index in 0..4 {
+            store
+                .save_credential(&new("https://a.test", &format!("u{index}"), b"old"))
+                .unwrap();
+        }
+        let mut sealed = 0;
+        let error = store
+            .migrate_vault_v2(&meta(), |_| {
+                sealed += 1;
+                if sealed == 3 {
+                    Err("crash".into())
+                } else {
+                    Ok(b"new".to_vec())
+                }
+            })
+            .unwrap_err();
+        assert!(matches!(error, VaultMigrationError::Seal(_)));
+        let rows = store.credentials().unwrap();
+        assert!(
+            rows.iter()
+                .all(|row| row.vault_version == 1 && row.password == b"old")
+        );
+        assert_eq!(store.vault_meta().unwrap(), None);
+    }
+
+    #[test]
+    fn reset_vault_deletes_logins_and_meta_but_not_never_save() {
+        let store = SessionStore::open_in_memory().unwrap();
+        store
+            .save_credential(&new("https://a.test", "me", b"x"))
+            .unwrap();
+        store.add_never_save("https://b.test", 1).unwrap();
+        store
+            .migrate_vault_v2(&meta(), |_| Ok(b"y".to_vec()))
+            .unwrap();
+        store.reset_vault().unwrap();
+        assert!(store.credentials().unwrap().is_empty());
+        assert_eq!(store.vault_meta().unwrap(), None);
+        assert_eq!(store.never_save().unwrap().len(), 1);
     }
 
     #[test]
@@ -462,7 +706,7 @@ mod tests {
         let touched = store.credential(id).unwrap().unwrap();
         assert_eq!((touched.last_used_at, touched.times_used), (Some(50), 1));
 
-        store.update_credential(id, "sam2", b"blob4").unwrap();
+        store.update_credential(id, "sam2", b"blob4", 1).unwrap();
         assert_eq!(store.credential(id).unwrap().unwrap().username, "sam2");
         store.delete_credential(id).unwrap();
         assert_eq!(store.credentials().unwrap().len(), 1);
@@ -534,6 +778,6 @@ mod tests {
             .conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
     }
 }

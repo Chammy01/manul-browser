@@ -116,7 +116,10 @@ pub use data::{
 mod privacy;
 pub use privacy::{Container, PrivacyPrefs};
 mod power;
-pub use power::{Credential, NewCredential, SaveOutcome, ScriptKind, UserScriptRecord};
+pub use power::{
+    Credential, NewCredential, SaveOutcome, ScriptKind, UserScriptRecord, VaultMeta,
+    VaultMigrationError,
+};
 mod stats;
 pub use stats::{
     DOMAIN_RETENTION_DAYS, DomainCount, StatsBucket, StatsDelta, StatsRange, StatsSummary,
@@ -134,7 +137,7 @@ pub use import::{
 
 mod url_rewrite;
 
-const SCHEMA_VERSION: u32 = 8;
+const SCHEMA_VERSION: u32 = 9;
 const CLOSED_TAB_LIMIT: u32 = 25;
 
 /// SQLite-backed store. One file per profile (e.g. `<data_dir>/manul.db`).
@@ -228,6 +231,9 @@ impl SessionStore {
         }
         if version < 8 {
             tx.execute_batch(favicons::SCHEMA_V8)?;
+        }
+        if version < 9 {
+            power::migrate_v9(&tx)?;
         }
         if version < SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
