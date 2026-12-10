@@ -61,6 +61,14 @@
             <input class="input" id="customUrl" type="text" spellcheck="false" autocomplete="off" maxlength="2048" placeholder="https://example.com/search?q={}" aria-label="Custom search address" aria-describedby="customMsg">
             <span class="hint" id="customMsg" role="status">Put <b class="mono">{}</b> where the search terms go. Must start with https://</span>
           </div>
+          <div class="row">
+            <div class="row-text"><label class="row-label" for="rememberSearches">Remember what I search for</label><span class="row-desc">Shows your recent searches under the address bar. They stay on this PC, are never saved in private windows, and are removed by Clear browsing data.</span></div>
+            <label class="toggle"><input type="checkbox" id="rememberSearches"><span class="t"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-text"><span class="row-label">Recent searches</span><span class="row-desc">Delete every remembered search now.</span></div>
+            <button class="btn-ghost" type="button" id="clearSearches">Clear recent searches</button>
+          </div>
         </section>
 
         <section class="card" id="s-appearance" aria-labelledby="h-appearance">

@@ -1340,6 +1340,14 @@ const QUERY_ESCAPE: &AsciiSet = &NON_ALPHANUMERIC
 pub const DEFAULT_SEARCH_TEMPLATE: &str = "https://www.google.com/search?q={}";
 
 /// Resolve an address-bar entry to an explicit URL or a search query.
+/// Whether the address bar would send `input` to the search engine (rather
+/// than open it as an address). Used to decide what counts as a search.
+pub fn is_search_query(input: &str) -> bool {
+    const PROBE: &str = "https://manul.invalid/search?q={}";
+    let input = input.trim();
+    !input.is_empty() && resolve_input(input, PROBE).starts_with("https://manul.invalid/search?q=")
+}
+
 /// M6: `search_template` is the user's search URL with `{}` for the
 /// percent-encoded terms (validated by `manul_storage::Settings`); a template
 /// without `{}` falls back to `DEFAULT_SEARCH_TEMPLATE`.
@@ -1409,6 +1417,17 @@ fn looks_like_host(host: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn search_queries_are_told_apart_from_addresses() {
+        use crate::is_search_query;
+        assert!(is_search_query("rust lifetimes"));
+        assert!(is_search_query("  solar mini 4 "));
+        assert!(!is_search_query(""));
+        assert!(!is_search_query("   "));
+        assert!(!is_search_query("https://example.com/a"));
+        assert!(!is_search_query("example.com"));
+    }
+
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP,
         COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_UP,

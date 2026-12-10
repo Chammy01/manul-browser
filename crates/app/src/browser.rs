@@ -41,6 +41,7 @@ pub(crate) mod privacy;
 mod recovery;
 mod settings;
 mod site;
+mod suggest;
 mod tabops;
 mod updates;
 mod userscripts;
@@ -293,6 +294,7 @@ enum Action {
     Find(find::FindAction),
     Tabs(tabops::TabsAction),
     HoverCard(hovercard::HoverAction),
+    Suggest(suggest::SuggestAction),
     Zapper(zapper::ZapperAction),
     /// A button on the chrome strip; routed by the strip shown (`strip_kind`).
     Strip(String),
@@ -417,6 +419,7 @@ pub struct Browser {
     recovery: recovery::RecoveryUiState,
     zapper: zapper::ZapperState,
     hovercard: hovercard::HoverCardState,
+    suggest: suggest::SuggestState,
     /// `ChromeStrip::kind` currently shown (0 = none).
     strip_kind: i32,
 }
@@ -515,6 +518,7 @@ impl Browser {
                 recovery: recovery::RecoveryUiState::default(),
                 zapper: zapper::ZapperState::default(),
                 hovercard: hovercard::HoverCardState::default(),
+                suggest: suggest::SuggestState::default(),
                 strip_kind: 0,
             })
         });
@@ -603,6 +607,7 @@ impl Browser {
         self.connect_find(window);
         self.connect_tabops(window);
         self.connect_hovercard(window);
+        self.connect_suggest(window);
         self.connect_palette(window);
         self.connect_site(window);
         self.connect_downloads(window);
@@ -621,11 +626,18 @@ impl Browser {
         window.window().on_winit_window_event(move |window, event| {
             match event {
                 WindowEvent::Focused(true) => focus_stamp.set(next_focus_stamp()),
+                WindowEvent::Focused(false) => {
+                    dispatcher.send(Action::Suggest(suggest::SuggestAction::Dismiss));
+                }
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                     dispatcher.send(Action::DismissShieldsPanel);
+                    dispatcher.send(Action::Suggest(suggest::SuggestAction::Dismiss));
                     dispatcher.send(Action::SyncWindow);
                 }
-                WindowEvent::Moved(_) => dispatcher.send(Action::DismissShieldsPanel),
+                WindowEvent::Moved(_) => {
+                    dispatcher.send(Action::DismissShieldsPanel);
+                    dispatcher.send(Action::Suggest(suggest::SuggestAction::Dismiss));
+                }
                 WindowEvent::MouseInput {
                     state: ElementState::Released,
                     button: MouseButton::Left,
@@ -680,6 +692,7 @@ impl Browser {
             Action::Find(action) => self.find_action(&window, action)?,
             Action::Tabs(action) => self.tabs_action(&window, action)?,
             Action::HoverCard(action) => self.hover_action(&window, action)?,
+            Action::Suggest(action) => self.suggest_action(&window, action)?,
             Action::Zapper(action) => self.start_zapper(&window, action)?,
             Action::Strip(action) => match self.strip_kind {
                 2 => self.recovery_strip_action(&window, &action)?,
@@ -702,9 +715,17 @@ impl Browser {
             }
             Action::Adjacent(forward) => self.select(&window, self.tabs.adjacent(forward))?,
             Action::Navigate(text) => {
+                self.hide_suggest(&window);
                 self.ensure_view(&window, active)?;
                 let view = &self.views[&active].view;
                 let url = resolve_input(&text, self.settings.borrow().search.template());
+                // v0.1.10: remember searches locally, never from a private window.
+                if !self.persist.is_private()
+                    && self.settings.borrow().remember_searches
+                    && manul_engine::is_search_query(&text)
+                {
+                    self.store.record_search(&text, unix_now())?;
+                }
                 view.navigate(&url)?;
                 window.set_address_text(display_url(&url).into());
                 view.focus()?;

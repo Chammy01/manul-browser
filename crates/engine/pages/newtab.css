@@ -37,18 +37,30 @@ svg { display: block; }
 .app:focus-visible .tile { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .fx { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; }
 
-/* Paged row (Glass, Kawaii, Sci-Fi, Cottage): pages of up to 7, dots below. */
-.apps[data-layout=row] { width: min(100%, 680px); overflow: hidden; padding: 14px 0 18px; margin-top: 22px; }
-.track { display: flex; transition: transform 320ms var(--ease-out); }
-.page { flex: 0 0 100%; display: flex; justify-content: center; gap: 10px; padding-inline: 8px; }
-.page .site { flex: 0 1 78px; min-width: 0; }
+/* Scroll strip (Glass, Kawaii, Sci-Fi, Cottage rows and the Old-School desktop):
+   one horizontal scroller with scroll-snap. Edge fades (a static mask) and the
+   arrow cue show only while more sites are off-screen (data-more). */
+.apps[data-layout=row] { width: min(100%, 680px); margin-top: 22px; }
+.apps[data-layout=desktop] { width: 100%; margin-top: 0; }
+.track { overflow-x: auto; overflow-y: hidden; scroll-snap-type: x proximity; scroll-behavior: smooth; scrollbar-width: none; overscroll-behavior-x: contain; scroll-padding-inline: 28px; padding: 14px 28px 18px; }
+.track::-webkit-scrollbar { display: none; }
+.page { display: flex; gap: 10px; width: max-content; margin-inline: auto; }
+.page .site { flex: 0 0 78px; min-width: 0; scroll-snap-align: start; }
+.desk { display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 6), 72px); grid-auto-columns: 78px; gap: 2px 6px; width: max-content; }
+.desk .site { scroll-snap-align: start; }
+.apps[data-more=end] .track { -webkit-mask-image: linear-gradient(to right, black calc(100% - 44px), transparent); mask-image: linear-gradient(to right, black calc(100% - 44px), transparent); }
+.apps[data-more=start] .track { -webkit-mask-image: linear-gradient(to right, transparent, black 44px); mask-image: linear-gradient(to right, transparent, black 44px); }
+.apps[data-more=both] .track { -webkit-mask-image: linear-gradient(to right, transparent, black 44px, black calc(100% - 44px), transparent); mask-image: linear-gradient(to right, transparent, black 44px, black calc(100% - 44px), transparent); }
+.s-arrow { position: absolute; top: 50%; z-index: 5; width: 30px; height: 30px; margin-top: -15px; border-radius: 50%; border: 1px solid var(--border-mid); background: color-mix(in srgb, var(--bg-surface) 88%, transparent); color: var(--ink-display); display: grid; place-items: center; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 160ms ease, transform 220ms var(--ease-out); }
+.s-arrow.prev { left: 0; transform: translateX(6px); }
+.s-arrow.next { right: 0; transform: translateX(-6px); }
+.apps:is([data-more=start], [data-more=both]) .s-arrow.prev, .apps:is([data-more=end], [data-more=both]) .s-arrow.next { opacity: .78; pointer-events: auto; transform: none; }
+.apps:is([data-more=start], [data-more=both]) .s-arrow.prev:hover, .apps:is([data-more=end], [data-more=both]) .s-arrow.next:hover, .s-arrow:focus-visible { opacity: 1; }
+.s-arrow:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .dots { margin-top: 8px; display: flex; gap: 6px; height: 8px; justify-content: center; }
 .dots button { width: 8px; height: 8px; padding: 0; border: 0; border-radius: calc(4px * var(--round)); background: var(--ink-dim); cursor: pointer; transition: transform 220ms var(--ease-out), background-color 160ms ease; }
 /* The active dot widens with transform (not width, a layout property). */
 .dots button[aria-current="true"] { transform: scaleX(2.2); margin: 0 5px; background: var(--ink-secondary); }
-
-/* Old-School desktop grid: column-major, every site visible, no paging. */
-.apps[data-layout=desktop] { margin-top: 0; display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 6), 72px); grid-auto-columns: 78px; gap: 2px 6px; justify-content: start; }
 
 /* Manul Dark gallery: 3D coverflow. Names stay flat on the caption below. */
 .apps[data-layout=gallery] { width: 100%; height: 236px; margin-top: 22px; perspective: 1100px; perspective-origin: 50% 40%; overflow-x: clip; }
@@ -66,7 +78,7 @@ svg { display: block; }
 .g-caption { position: absolute; left: 0; right: 0; top: calc(100% - 4px); text-align: center; pointer-events: none; transition: opacity 160ms ease; }
 .g-caption b { display: block; font-size: 15px; font-weight: 650; color: var(--ink-display); letter-spacing: -.005em; }
 .g-caption span { font-size: 12px; color: var(--ink-secondary); }
-.g-arrow { position: absolute; top: 69px; z-index: 5; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border-mid); background: color-mix(in srgb, var(--bg-surface) 85%, transparent); color: var(--ink-display); display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity 160ms ease; }
+.g-arrow { position: absolute; top: 69px; z-index: 5; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border-mid); background: color-mix(in srgb, var(--bg-surface) 85%, transparent); color: var(--ink-display); display: grid; place-items: center; cursor: pointer; opacity: .7; transition: opacity 160ms ease; }
 .g-arrow.prev { left: max(8px, calc(50% - 380px)); }
 .g-arrow.next { right: max(8px, calc(50% - 380px)); }
 .apps:is(:hover, :focus-within) .g-arrow { opacity: 1; }
@@ -90,6 +102,7 @@ svg { display: block; }
 @media (max-width: 520px) {
   .ntp { padding-inline: 12px; }
   .page { gap: 4px; }
+  .track { padding-inline: 16px; }
   .site .hide { right: 0; }
 }
 
@@ -100,3 +113,5 @@ svg { display: block; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
 :root[data-motion=off] *, :root[data-motion=off] *::before, :root[data-motion=off] *::after { transition: none !important; animation: none !important; }
+:root[data-motion=off] .track { scroll-behavior: auto; }
+@media (prefers-reduced-motion: reduce) { .track { scroll-behavior: auto; } }

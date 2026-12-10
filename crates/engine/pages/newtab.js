@@ -43,7 +43,6 @@ let sites = [];
 let lastJson = '';
 let focusIdx = 0;
 let center = 0;
-let activePage = 0;
 let pageSize = 7;
 let rows = 6;
 let narrow = false;
@@ -154,6 +153,7 @@ function renderSites() {
   rows = fitRows();
   narrow = innerWidth < 520;
   const n = sites.length;
+  const keepScroll = apps.querySelector('.track')?.scrollLeft ?? 0;
   focusIdx = Math.max(0, Math.min(focusIdx, n - 1));
   center = Math.max(0, Math.min(center, n - 1));
   apps.replaceChildren();
@@ -163,43 +163,63 @@ function renderSites() {
   dots.hidden = true;
   apps.dataset.layout = layout;
   delete apps.dataset.mode;
+  delete apps.dataset.more;
   if (n) {
     if (layout === 'row') renderRow();
     else if (layout === 'gallery') renderGallery();
     else renderDesktop();
   }
+  restoreScroll(keepScroll);
   syncTabStops();
   run(() => applyFavicons(apps));
 }
 
-function renderRow() {
+/* ---------- scroll strip (v0.1.10): Row themes and the Old-School desktop scroll
+   sideways with scroll-snap; edge fades and arrows show only while more sites
+   are off-screen. Smooth scrolling is CSS (off with the motion switches). */
+function renderStrip(kind) {
   const track = document.createElement('div');
   track.className = 'track';
-  const pages = Math.ceil(sites.length / pageSize);
-  activePage = Math.min(Math.floor(focusIdx / pageSize), pages - 1);
-  for (let p = 0; p < pages; p++) {
-    const page = document.createElement('div');
-    page.className = 'page';
-    sites.slice(p * pageSize, (p + 1) * pageSize).forEach((site, k) => page.append(siteEl(site, p * pageSize + k)));
-    track.append(page);
-    const dot = document.createElement('button');
-    dot.type = 'button';
-    dot.setAttribute('aria-label', `Page ${p + 1}`);
-    dot.addEventListener('click', () => { focusIdx = p * pageSize; setPage(p); syncTabStops(); });
-    dots.append(dot);
-  }
+  const strip = document.createElement('div');
+  strip.className = kind === 'row' ? 'page' : 'desk';
+  sites.forEach((site, i) => strip.append(siteEl(site, i)));
+  track.append(strip);
   apps.append(track);
-  dots.hidden = pages < 2;
-  setPage(activePage);
+  apps.insertAdjacentHTML('beforeend', `<button class="s-arrow prev" type="button" tabindex="-1" aria-label="Scroll sites left">${ICONS.prev}</button><button class="s-arrow next" type="button" tabindex="-1" aria-label="Scroll sites right">${ICONS.next}</button>`);
+  track.addEventListener('scroll', () => {
+    if (edgeFrame) return;
+    edgeFrame = requestAnimationFrame(() => { edgeFrame = 0; syncEdges(); });
+  }, { passive: true });
+  syncEdges();
 }
 
-function setPage(index) {
+let edgeFrame = 0;
+function syncEdges() {
   const track = apps.querySelector('.track');
-  if (!track || index < 0 || index >= track.children.length) return;
-  activePage = index;
-  track.style.transform = `translateX(-${index * 100}%)`;
-  [...track.children].forEach((page, i) => { page.inert = i !== index; });
-  [...dots.children].forEach((dot, i) => dot.setAttribute('aria-current', i === index));
+  if (!track) return;
+  const max = track.scrollWidth - track.clientWidth;
+  const start = track.scrollLeft > 2;
+  const end = track.scrollLeft < max - 2;
+  const more = start && end ? 'both' : start ? 'start' : end ? 'end' : 'none';
+  if (apps.dataset.more !== more) apps.dataset.more = more;
+}
+
+function restoreScroll(left) {
+  const track = apps.querySelector('.track');
+  if (!track) return;
+  track.style.scrollBehavior = 'auto';
+  track.scrollLeft = left;
+  track.style.scrollBehavior = '';
+  syncEdges();
+}
+
+function scrollStrip(direction) {
+  const track = apps.querySelector('.track');
+  if (track) track.scrollBy({ left: direction * Math.max(160, track.clientWidth * 0.8) });
+}
+
+function renderRow() {
+  renderStrip('row');
 }
 
 function renderGallery() {
@@ -228,7 +248,7 @@ function renderGallery() {
 
 function renderDesktop() {
   apps.style.setProperty('--rows', rows);
-  sites.forEach((site, i) => apps.append(siteEl(site, i)));
+  renderStrip('desktop');
 }
 
 /* ---------- gallery geometry (spec 4.1; names stay flat) */
@@ -294,9 +314,8 @@ function syncTabStops() {
 function focusSite(index) {
   if (!sites.length) return;
   focusIdx = Math.max(0, Math.min(index, sites.length - 1));
-  if (layout === 'row') {
-    const p = Math.floor(focusIdx / pageSize);
-    if (p !== activePage) setPage(p);
+  if (layout !== 'gallery') {
+    apps.querySelectorAll('.site')[focusIdx]?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   } else if (layout === 'gallery' && sites.length > 3 && center !== focusIdx) {
     center = focusIdx;
     placeGallery();
@@ -319,8 +338,8 @@ function targetFor(key) {
     case 'ArrowUp': return grid ? focusIdx - 1 : null;
     case 'Home': return 0;
     case 'End': return n - 1;
-    case 'PageDown': return layout === 'row' ? (Math.floor(focusIdx / pageSize) + 1) * pageSize : focusIdx + 7;
-    case 'PageUp': return layout === 'row' ? (Math.floor(focusIdx / pageSize) - 1) * pageSize : focusIdx - 7;
+    case 'PageDown': return focusIdx + (layout === 'row' ? pageSize : 7);
+    case 'PageUp': return focusIdx - (layout === 'row' ? pageSize : 7);
     default: return null;
   }
 }
@@ -405,6 +424,8 @@ apps.addEventListener('contextmenu', (event) => {
 apps.addEventListener('click', (event) => {
   const arrow = event.target.closest('.g-arrow');
   if (arrow) setCenter(center + (arrow.classList.contains('next') ? 1 : -1));
+  const strip = event.target.closest('.s-arrow');
+  if (strip) scrollStrip(strip.classList.contains('next') ? 1 : -1);
 });
 
 apps.addEventListener('wheel', (event) => {
@@ -412,21 +433,19 @@ apps.addEventListener('wheel', (event) => {
   const movement = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
   if (!movement) return;
   const gallery = layout === 'gallery' && sites.length > 3;
-  const paged = layout === 'row' && sites.length > pageSize;
-  if (!gallery && !paged) return;
+  const track = apps.querySelector('.track');
+  const strip = Boolean(track) && track.scrollWidth > track.clientWidth + 2;
+  if (!gallery && !strip) return;
   event.preventDefault();
-  const now = performance.now();
-  if (now - lastWheel < (gallery ? 300 : 350)) return;
-  lastWheel = now;
-  if (gallery) {
-    setCenter(center + Math.sign(movement));
+  if (strip) {
+    // A vertical wheel turn scrolls the strip sideways.
+    track.scrollBy({ left: movement });
     return;
   }
-  const next = activePage + Math.sign(movement);
-  if (next < 0 || next >= Math.ceil(sites.length / pageSize)) return;
-  focusIdx = next * pageSize;
-  setPage(next);
-  syncTabStops();
+  const now = performance.now();
+  if (now - lastWheel < 300) return;
+  lastWheel = now;
+  setCenter(center + Math.sign(movement));
 }, { passive: false });
 
 // Pointer-following tilt (D18): Manul Dark only, max 8 deg, rAF-throttled, only with motion on.
@@ -595,6 +614,7 @@ async function loadSites({ refocus = false } = {}) {
 }
 
 function reflow() {
+  syncEdges();
   if (fitPageSize() === pageSize && fitRows() === rows && (innerWidth < 520) === narrow) return;
   const hadFocus = apps.contains(document.activeElement);
   renderSites();

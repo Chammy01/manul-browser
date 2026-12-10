@@ -1,0 +1,189 @@
+import { Icon, Glyph } from "icons.slint";
+import { Motion } from "motion.slint";
+import { Theme } from "theme.slint";
+
+// v0.1.10 address bar suggestions. A no-activate popup: the address field keeps
+// the keyboard, so every key (arrows, Enter, Esc) is handled by the main window
+// and arrives here only as `selected`.
+export struct SuggestRow {
+    /// Matched leading part of the title (bold) and the rest.
+    lead: string,
+    rest: string,
+    /// Host after the title, or the hint for a search row.
+    host: string,
+    /// 0 = page, 1 = recent search, 2 = search with the default engine.
+    kind: int,
+    /// First letter, for a page without a favicon.
+    initial: string,
+    favicon: image,
+    has-favicon: bool,
+    /// Shows a delete button (history rows and recent searches).
+    removable: bool,
+    /// A hairline above the first row of each group.
+    divider: bool,
+}
+
+export component AddressSuggest inherits Window {
+    title: "Manul Address Suggestions";
+    no-frame: true;
+    width: 560px;
+    height: root.row-count * 38px + 12px;
+    background: transparent;
+    default-font-family: Theme.font-ui;
+
+    in property <[SuggestRow]> rows;
+    in property <int> row-count;
+    in property <int> selected: -1;
+    in property <bool> open;
+    callback activate(int);
+    callback remove(int);
+
+    Rectangle {
+        border-radius: Theme.r-popup;
+        border-width: 1px;
+        border-color: Theme.popup-border;
+        background: Theme.popup-fill;
+        clip: true;
+
+        body := Rectangle {
+            y: root.open ? 0px : -4px;
+            opacity: root.open ? 1 : 0;
+            animate y, opacity { duration: Motion.quick; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+
+            for row[index] in root.rows: Rectangle {
+                x: 6px;
+                y: 6px + index * 38px;
+                width: parent.width - 12px;
+                height: 38px;
+                property <bool> highlighted: index == root.selected;
+                property <bool> hot: highlighted || pointer.has-hover || remove-pointer.has-hover;
+                border-radius: 8px * Theme.round;
+                border-width: 1px;
+                border-color: highlighted ? Theme.accent-2.with-alpha(0.278) : transparent;
+                background: highlighted ? Theme.row-highlight : pointer.has-hover ? Theme.bg-hover : transparent;
+                animate background, border-color { duration: Motion.quick; easing: ease-out; }
+
+                if row.divider && index > 0: Rectangle {
+                    x: 10px;
+                    y: -2px;
+                    width: parent.width - 20px;
+                    height: 1px;
+                    background: Theme.border-subtle;
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    spacing: 10px;
+
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 22px;
+                        height: 22px;
+                        if row.kind == 0 && row.has-favicon: Image {
+                            x: 3px;
+                            y: 3px;
+                            width: 16px;
+                            height: 16px;
+                            source: row.favicon;
+                            image-fit: contain;
+                        }
+                        if row.kind == 0 && !row.has-favicon: Rectangle {
+                            border-radius: 6px * Theme.round;
+                            border-width: 1px;
+                            border-color: Theme.border-subtle;
+                            background: Theme.bg-panel;
+                            Text {
+                                text: row.initial;
+                                color: Theme.ink-secondary;
+                                font-size: 11px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if row.kind != 0: Icon {
+                            x: 3px;
+                            y: 3px;
+                            commands: row.kind == 1 ? Glyph.history : Glyph.search;
+                            icon-size: 16px;
+                            ink: root.selected == index ? Theme.accent-2 : Theme.ink-secondary;
+                            animate ink { duration: Motion.quick; easing: ease-out; }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 0px;
+                        Text {
+                            text: row.lead;
+                            color: highlighted ? Theme.on-row-selected : Theme.ink-display;
+                            font-size: 13px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: row.rest;
+                            color: highlighted ? Theme.on-row-selected : Theme.ink-display;
+                            font-size: 13px;
+                            font-weight: 400;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        if row.host != "" && row.kind == 0: Text {
+                            text: "  -  " + row.host;
+                            color: Theme.accent-2;
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                        }
+                        if row.host != "" && row.kind != 0: Text {
+                            text: "  -  " + row.host;
+                            color: Theme.ink-hint;
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        visible: row.removable;
+                        y: (parent.height - self.height) / 2;
+                        width: row.removable ? 24px : 0px;
+                        height: 24px;
+                        border-radius: 6px * Theme.round;
+                        opacity: hot ? 1 : 0;
+                        animate opacity { duration: Motion.quick; easing: ease-out; }
+                        background: remove-pointer.has-hover ? Theme.control-hover : transparent;
+                        accessible-role: button;
+                        accessible-label: "Remove suggestion";
+                        accessible-action-default => { root.remove(index); }
+                        Icon {
+                            x: 6px;
+                            y: 6px;
+                            commands: Glyph.close;
+                            icon-size: 12px;
+                            ink: remove-pointer.has-hover ? Theme.ink-display : Theme.ink-secondary;
+                        }
+                        remove-pointer := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.remove(index); }
+                        }
+                    }
+
+                    if row.kind == 2 && root.selected < 0: Text {
+                        text: "Press ↑ to highlight";
+                        color: Theme.ink-hint;
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                pointer := TouchArea {
+                    width: parent.width - (row.removable ? 36px : 0px);
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.activate(index); }
+                }
+            }
+        }
+    }
+}

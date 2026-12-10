@@ -10,6 +10,7 @@ const discardAfter = byId('discardAfter');
 const askDownload = byId('askDownload');
 const trustedScriptlets = byId('trustedScriptlets');
 const smartscreen = byId('smartscreen');
+const rememberSearches = byId('rememberSearches');
 const updateCheck = byId('updateCheck');
 const newtabMotion = byId('newtabMotion');
 const stillQuery = matchMedia('(prefers-reduced-motion: reduce)');
@@ -193,6 +194,7 @@ function render(next) {
   askDownload.checked = state.askDownload;
   trustedScriptlets.checked = state.trustedScriptlets;
   smartscreen.checked = state.smartscreen !== false;
+  rememberSearches.checked = state.rememberSearches !== false;
   updateCheck.checked = state.updateCheck;
   newtabMotion.checked = state.newtabMotion !== false;
   renderUpdate(state.update);
@@ -221,6 +223,7 @@ function form(overrides = {}) {
     askDownload: askDownload.checked,
     trustedScriptlets: trustedScriptlets.checked,
     smartscreen: smartscreen.checked,
+    rememberSearches: rememberSearches.checked,
     updateCheck: updateCheck.checked,
     ...overrides,
   };
@@ -293,6 +296,11 @@ discardAfter.addEventListener('change', () => save());
 askDownload.addEventListener('change', () => save());
 trustedScriptlets.addEventListener('change', () => save());
 smartscreen.addEventListener('change', () => save());
+rememberSearches.addEventListener('change', () => save());
+byId('clearSearches').addEventListener('click', () => run(async () => {
+  await request('settings.clearSearches');
+  notify('Recent searches cleared.');
+}));
 updateCheck.addEventListener('change', () => save());
 byId('openRelease').addEventListener('click', () => run(() => request('settings.openRelease')));
 byId('installUpdate').addEventListener('click', () => run(async () => {

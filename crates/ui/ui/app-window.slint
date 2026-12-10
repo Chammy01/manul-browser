@@ -4,6 +4,7 @@ import "../assets/fonts/Inter-SemiBold.ttf";
 import "../assets/fonts/Inter-Bold.ttf";
 export { ShieldsPanel, PermissionRow } from "shields-panel.slint";
 export { CommandPalette, PaletteRow } from "palette.slint";
+export { AddressSuggest, SuggestRow } from "address-suggest.slint";
 export { PermissionPrompt } from "permission-prompt.slint";
 export { NewTabMenu, ContainerMenuRow } from "new-tab-menu.slint";
 export { PasswordFillPopup, PasswordSavePrompt, AccountRow } from "password-popups.slint";
@@ -151,6 +152,15 @@ export component AppWindow inherits Window {
     in property <bool> downloads-active;
     in property <float> download-progress;
     out property <length> address-x: address-box.absolute-position.x;
+    out property <length> address-w: address-box.width;
+    // v0.1.10 address suggestions: Rust owns the list and the highlight; the
+    // popup never takes focus, so the arrows and Enter are handled here.
+    in property <bool> suggest-open;
+    in property <bool> suggest-has-selection;
+    callback address-edited(string);
+    callback address-focus-changed(bool);
+    callback suggest-move(int);
+    callback suggest-activate();
     // ---- M4 ---------------------------------------------------------- contract
     in property <bool> private-window;          // lavender private theme
     in property <string> container-name;        // active tab's container ("" = default)
@@ -310,6 +320,10 @@ export component AppWindow inherits Window {
                     else if (index < root.tabs.length) { root.select-tab(root.tabs[index].id); }
                     return accept;
                 }
+            }
+            if (address.has-focus && root.suggest-open && (event.text == Key.UpArrow || event.text == Key.DownArrow)) {
+                root.suggest-move(event.text == Key.UpArrow ? -1 : 1);
+                return accept;
             }
             if (event.text == Key.Escape && address.has-focus) {
                 root.address-text = root.previous-address;
@@ -573,11 +587,17 @@ export component AppWindow inherits Window {
                                     root.previous-address = root.address-text;
                                     self.select-all();
                                 }
+                                root.address-focus-changed(self.has-focus);
                             }
+                            edited => { root.address-edited(self.text); }
                             accepted => {
-                                let target = root.address-text;
-                                chrome.focus();
-                                root.navigate(target);
+                                if (root.suggest-has-selection) {
+                                    root.suggest-activate();
+                                } else {
+                                    let target = root.address-text;
+                                    chrome.focus();
+                                    root.navigate(target);
+                                }
                             }
                         }
 

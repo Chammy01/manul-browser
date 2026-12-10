@@ -533,6 +533,8 @@ impl Browser {
                     result?;
                     if options.history {
                         self.store.clear_history(since)?;
+                        // v0.1.10: the address bar's remembered searches go with it.
+                        self.store.clear_recent_searches(since)?;
                         self.favicons_history_cleared(since)?;
                         self.notify_pages(window, PageData::History)?;
                     }

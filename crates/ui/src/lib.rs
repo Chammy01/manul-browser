@@ -11,10 +11,10 @@ mod generated {
 mod theme;
 
 pub use generated::{
-    AccountRow, AppWindow, ChromeStrip, CommandPalette, ContainerMenuRow, DownloadsPopover,
-    FindState, GroupData, MainMenu, Motion, NewTabMenu, PaletteRow, PasswordFillPopup,
-    PasswordSavePrompt, PermissionPrompt, PermissionRow, RecoveryState, ShieldsPanel, TabData,
-    TabHoverCard, TabMenu, Theme,
+    AccountRow, AddressSuggest, AppWindow, ChromeStrip, CommandPalette, ContainerMenuRow,
+    DownloadsPopover, FindState, GroupData, MainMenu, Motion, NewTabMenu, PaletteRow,
+    PasswordFillPopup, PasswordSavePrompt, PermissionPrompt, PermissionRow, RecoveryState,
+    ShieldsPanel, SuggestRow, TabData, TabHoverCard, TabMenu, Theme,
 };
 use generated::{ChromeData, StripItem};
 pub use manul_theme::{self, ThemeId};

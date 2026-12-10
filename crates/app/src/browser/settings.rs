@@ -246,6 +246,9 @@ enum SettingsRequest {
     SetNewtabMotion { on: bool },
     #[serde(rename = "settings.validateSearch")]
     ValidateSearch { template: String },
+    /// v0.1.10: delete every remembered address-bar search.
+    #[serde(rename = "settings.clearSearches")]
+    ClearSearches,
     #[serde(rename = "settings.updateLists")]
     UpdateLists,
     #[serde(rename = "settings.openRelease")]
@@ -279,6 +282,8 @@ struct SetRequest {
     update_check: bool,
     #[serde(default = "enabled")]
     smartscreen: bool,
+    #[serde(default = "enabled")]
+    remember_searches: bool,
 }
 
 fn enabled() -> bool {
@@ -333,6 +338,7 @@ impl SetRequest {
             trusted_scriptlets: self.trusted_scriptlets,
             update_check: self.update_check,
             smartscreen: self.smartscreen,
+            remember_searches: self.remember_searches,
             theme,
             newtab_motion,
         };
@@ -370,6 +376,7 @@ fn settings_json(settings: &Settings) -> Value {
         "trustedScriptlets": settings.trusted_scriptlets,
         "updateCheck": settings.update_check,
         "smartscreen": settings.smartscreen,
+        "rememberSearches": settings.remember_searches,
         "theme": settings.theme.key(),
         "newtabMotion": settings.newtab_motion,
     })
@@ -431,6 +438,13 @@ impl Browser {
                 manul_engine::theme::set_motion(on);
                 self.broadcast(|| Action::ApplyTheme);
                 json!({ "newtabMotion": on })
+            }
+            SettingsRequest::ClearSearches => {
+                if self.persist.is_private() {
+                    return Err("Clear recent searches in a regular window.".into());
+                }
+                self.store.clear_recent_searches(None)?;
+                Value::Null
             }
             SettingsRequest::ValidateSearch { template } => {
                 json!({ "error": SearchEngine::validate_custom(template.trim()).err() })
@@ -559,6 +573,7 @@ mod tests {
             trusted_scriptlets: true,
             update_check: true,
             smartscreen: true,
+            remember_searches: true,
         }
     }
 
@@ -646,6 +661,30 @@ mod tests {
         }))
         .unwrap();
         assert!(set.update_check);
+    }
+
+    #[test]
+    fn remember_searches_maps_defaults_on_and_clear_request_parses() {
+        let mut off = request("google", "", 5, 30);
+        off.remember_searches = false;
+        assert!(
+            !off.into_settings(ThemeId::Manul, true)
+                .unwrap()
+                .remember_searches
+        );
+        let set: SetRequest = serde_json::from_value(json!({
+            "startup": "restore", "search": "google", "custom": "", "sleep": 5,
+            "discard": 30, "downloadDir": null, "askDownload": false
+        }))
+        .unwrap();
+        assert!(set.remember_searches, "an older page keeps it on");
+        assert_eq!(
+            settings_json(&Settings::default())["rememberSearches"],
+            true
+        );
+        let clear: SettingsRequest =
+            serde_json::from_value(json!({ "type": "settings.clearSearches" })).unwrap();
+        assert!(matches!(clear, SettingsRequest::ClearSearches));
     }
 
     #[test]

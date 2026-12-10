@@ -120,6 +120,7 @@ pub use power::{
     Credential, NewCredential, SaveOutcome, ScriptKind, UserScriptRecord, VaultMeta,
     VaultMigrationError,
 };
+pub use searches::{RECENT_SEARCH_LIMIT, RecentSearch};
 mod stats;
 pub use stats::{
     DOMAIN_RETENTION_DAYS, DomainCount, StatsBucket, StatsDelta, StatsRange, StatsSummary,
@@ -128,6 +129,7 @@ pub use stats::{
 mod settings;
 pub use settings::{SearchEngine, Settings, Startup, ThemeId, UpdateNotice};
 mod favicons;
+mod searches;
 pub use favicons::FAVICON_MAX_BYTES;
 mod import;
 pub use import::{
@@ -137,7 +139,7 @@ pub use import::{
 
 mod url_rewrite;
 
-const SCHEMA_VERSION: u32 = 9;
+const SCHEMA_VERSION: u32 = 10;
 const CLOSED_TAB_LIMIT: u32 = 25;
 
 /// SQLite-backed store. One file per profile (e.g. `<data_dir>/manul.db`).
@@ -234,6 +236,9 @@ impl SessionStore {
         }
         if version < 9 {
             power::migrate_v9(&tx)?;
+        }
+        if version < 10 {
+            searches::migrate_v10(&tx)?;
         }
         if version < SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

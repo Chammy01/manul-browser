@@ -173,7 +173,7 @@ pub struct SitePermission {
 }
 
 /// `LIKE` pattern matching `query` anywhere (use with `ESCAPE '\'`).
-fn like_pattern(query: &str) -> String {
+pub(crate) fn like_pattern(query: &str) -> String {
     let mut pattern = String::with_capacity(query.len() + 2);
     pattern.push('%');
     for ch in query.trim().chars() {
@@ -453,6 +453,19 @@ impl SessionStore {
         }
         Self::reconcile_history(&tx)?;
         tx.commit()?;
+        Ok(())
+    }
+
+    /// Remove one URL and all its visits (the address bar's ✕ on a history row).
+    pub fn delete_history_url(&self, url: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM visits WHERE url_id IN (SELECT id FROM history_urls WHERE url = ?1)",
+            [url],
+        )?;
+        Self::reconcile_history(&tx)?;
+        tx.commit()?;
+        self.checkpoint();
         Ok(())
     }
 
@@ -940,6 +953,6 @@ mod tests {
             .conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
     }
 }

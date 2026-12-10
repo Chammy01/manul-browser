@@ -297,7 +297,7 @@ impl Browser {
         }
     }
 
-    fn palette_favicon(&self, url: &str) -> Option<slint::Image> {
+    pub(super) fn palette_favicon(&self, url: &str) -> Option<slint::Image> {
         self.favicons
             .image_for(url)
             .or_else(|| self.stored_favicon_image(url))

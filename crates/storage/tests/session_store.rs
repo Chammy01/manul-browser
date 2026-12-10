@@ -165,7 +165,7 @@ fn migrates_m1_database_without_losing_session() {
             .unwrap()
             .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        9
+        10
     );
 }
 
@@ -270,8 +270,8 @@ fn v5_to_v6_rewrites_internal_urls_only_on_origin_boundary() {
         ]
     );
     drop(store);
-    assert_eq!(user_version(&path), 9);
+    assert_eq!(user_version(&path), 10);
     // Reopen is a no-op.
     drop(SessionStore::open(&path).unwrap());
-    assert_eq!(user_version(&path), 9);
+    assert_eq!(user_version(&path), 10);
 }

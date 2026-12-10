@@ -40,6 +40,17 @@ impl SearchEngine {
         }
     }
 
+    /// Name shown in the address bar's "search with" row.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Brave => "Brave Search",
+            Self::DuckDuckGo => "DuckDuckGo",
+            Self::Startpage => "Startpage",
+            Self::Google => "Google Search",
+            Self::Custom(_) => "your search engine",
+        }
+    }
+
     /// Check a custom template: `https://`, a host, exactly one `{}` outside
     /// the host, no whitespace or control characters, at most 2048 characters.
     /// `Err` is a user-facing message.
@@ -111,6 +122,9 @@ pub struct Settings {
     /// SmartScreen (sends URLs and download hashes to Microsoft). Applies
     /// after a restart.
     pub smartscreen: bool,
+    /// v0.1.10: remember what you search for in the address bar (never in a
+    /// private window). On unless the user turns it off.
+    pub remember_searches: bool,
 }
 
 /// What the last update check found. Kept apart from `Settings`: the user
@@ -137,6 +151,7 @@ impl Default for Settings {
             theme: ThemeId::Manul,
             newtab_motion: true,
             smartscreen: true,
+            remember_searches: true,
         }
     }
 }
@@ -176,6 +191,7 @@ const KEY_UPDATE_CHECK: &str = "settings.update_check";
 const KEY_THEME: &str = "settings.theme";
 const KEY_NEWTAB_MOTION: &str = "settings.newtab_motion";
 const KEY_SMARTSCREEN: &str = "settings.smartscreen";
+const KEY_REMEMBER_SEARCHES: &str = "settings.remember_searches";
 const KEY_UPDATE_LAST: &str = "update.last_check";
 const KEY_UPDATE_AVAILABLE: &str = "update.available";
 const KEY_RESTORE_ONCE: &str = "update.restore_once";
@@ -243,6 +259,7 @@ impl SessionStore {
             .unwrap_or_default();
         settings.newtab_motion = self.pref(KEY_NEWTAB_MOTION)?.as_deref() != Some("0");
         settings.smartscreen = self.pref(KEY_SMARTSCREEN)?.as_deref() != Some("0");
+        settings.remember_searches = self.pref(KEY_REMEMBER_SEARCHES)?.as_deref() != Some("0");
         Ok(settings)
     }
 
@@ -344,6 +361,10 @@ impl SessionStore {
             KEY_SMARTSCREEN,
             if settings.smartscreen { "1" } else { "0" },
         )?;
+        self.set_pref(
+            KEY_REMEMBER_SEARCHES,
+            if settings.remember_searches { "1" } else { "0" },
+        )?;
         Ok(())
     }
 }
@@ -414,6 +435,7 @@ mod tests {
             theme: ThemeId::Retro,
             newtab_motion: false,
             smartscreen: false,
+            remember_searches: false,
         };
         store.set_settings(&settings).unwrap();
         assert_eq!(store.settings().unwrap(), settings);
@@ -594,6 +616,23 @@ mod tests {
             store.pref(KEY_NEWTAB_MOTION).unwrap().as_deref(),
             Some("maybe")
         );
+    }
+
+    #[test]
+    fn remember_searches_defaults_on_and_round_trips() {
+        let store = store();
+        assert!(Settings::default().remember_searches);
+        assert!(store.settings().unwrap().remember_searches);
+        for on in [false, true] {
+            let settings = Settings {
+                remember_searches: on,
+                ..Settings::default()
+            };
+            store.set_settings(&settings).unwrap();
+            assert_eq!(store.settings().unwrap().remember_searches, on);
+        }
+        store.set_pref(KEY_REMEMBER_SEARCHES, "maybe").unwrap();
+        assert!(store.settings().unwrap().remember_searches);
     }
 
     #[test]
