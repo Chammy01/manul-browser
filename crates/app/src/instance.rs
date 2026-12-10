@@ -89,6 +89,14 @@ impl InstanceNames {
     }
 }
 
+impl InstanceNames {
+    /// v0.1.9 H2: the Windows Hello key name for this profile's vault.
+    pub fn hello_key(&self) -> String {
+        let hash = self.mutex.rsplit('.').next().unwrap_or_default();
+        format!("Manul.Vault.{hash}")
+    }
+}
+
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }

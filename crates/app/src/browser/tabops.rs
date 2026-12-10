@@ -508,6 +508,12 @@ impl Browser {
         Ok(())
     }
 
+    /// A toast that stays until `hold_toast(window, "")` (no auto-hide).
+    pub(super) fn hold_toast(&self, window: &AppWindow, message: &str) {
+        self.tabops.toast.stop();
+        window.set_tab_toast(message.into());
+    }
+
     pub(super) fn tab_toast(&self, window: &AppWindow, message: String) {
         window.set_tab_toast(message.into());
         let weak = window.as_weak();

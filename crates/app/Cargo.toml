@@ -14,7 +14,10 @@ slint = { version = "1.19.1", default-features = false, features = ["unstable-wi
 raw-window-handle = "0.6"
 windows = { version = "0.62.2", features = [
     "Foundation",
+    "Security_Credentials",
     "Security_Credentials_UI",
+    "Security_Cryptography",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
@@ -54,6 +57,8 @@ ed25519-dalek = { version = "3.0.0", default-features = false }
 base64 = "0.23.1"
 # default-browser launch parsing
 url = "2.5.9"
+aes-gcm = "0.11.1"
+hkdf = "0.13.0"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

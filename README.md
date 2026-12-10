@@ -70,6 +70,22 @@ The installer registers Manul in Windows Settings -> Default apps (you still pic
 [`docs/default-browser-spec.md`](docs/default-browser-spec.md)). The portable zip does not
 register anything. Release notes: [`docs/release-notes-v0.1.8.md`](docs/release-notes-v0.1.8.md).
 
+## Saved passwords
+
+Saved passwords are encrypted with AES-256-GCM under a random vault key. That key is wrapped by a
+secret that only a Windows Hello approval can produce, and each password is bound to its site and
+username. After you approve Windows Hello once, the key stays in memory for 5 minutes of inactivity.
+Without Windows Hello on the PC, passwords stay protected by your Windows account only (any program
+running as you can read them), and Manul upgrades them the first time you use Windows Hello for
+Reveal, Copy, Edit or Import.
+
+Residual risks: the Windows Hello key belongs to your Windows user profile, not to the Manul program
+file, so a different program running as you can ask Windows to show a Windows Hello prompt for it.
+Manul only prompts after something you did and shows "Waiting for Windows Hello..." while it waits;
+deny any prompt you did not start. Malware that reads Manul's memory while the vault is unlocked can
+also get the key. Resetting Windows Hello or the TPM can make saved passwords unrecoverable (the Passwords
+page has "Reset vault"), so keep your sign-in info somewhere else too.
+
 ## Known limitations
 
 Shields runs uBlock Origin scriptlets (pinned to uBO 1.77.4, see

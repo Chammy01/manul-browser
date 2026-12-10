@@ -13,6 +13,7 @@ mod shields;
 mod tabs;
 mod update;
 mod vault;
+mod vault_core;
 mod window_frame;
 
 use std::{
@@ -263,7 +264,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         data_dir: data_dir.join("shields"),
     };
     let app = Rc::new(App {
-        shared: Shared::new(engine, store, shields, vault::windows_vault())?,
+        shared: Shared::new(
+            engine,
+            store,
+            shields,
+            vault::windows_vault(names.hello_key()),
+        )?,
         windows: RefCell::default(),
         startup_error: RefCell::default(),
     });
@@ -287,6 +293,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.apply_launch(launch, false);
     }
     slint::run_event_loop()?;
+    // v0.1.9 H2 (D7): the last window is closed, so the vault locks (zeroizes).
+    app.shared.vault.lock();
 
     // Drop every browser (and its WebViews) before the shared engine. Windows
     // still open (e.g. menu Exit from another window) save their session first.

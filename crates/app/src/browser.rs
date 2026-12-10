@@ -112,7 +112,7 @@ pub struct Shared {
     /// Startup is "New tab" (set when Manul quit to install an update).
     restore_once: Cell<bool>,
     // ---- M5 ----
-    vault: Rc<dyn Vault>,
+    pub vault: Rc<dyn Vault>,
     scripts: userscripts::ScriptsShared,
     // ---- M6 ----
     /// Live settings; manul://settings (W2) saves and replaces them.
@@ -147,6 +147,8 @@ impl Shared {
             crate::install_mode::detect(),
         ));
         let restore_once = Cell::new(store.take_restore_once()?);
+        // v0.1.9 H2: the vault starts locked; no Windows Hello prompt here.
+        vault.load_meta(store.vault_meta()?);
         shields
             .borrow_mut()
             .engine

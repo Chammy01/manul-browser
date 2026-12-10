@@ -274,6 +274,7 @@ mod tests {
                 username: "me",
                 password: b"blob",
                 created_at: 13,
+                vault_version: 1,
             })
             .unwrap();
         if let Some(SaveOutcome::Added(credential) | SaveOutcome::Updated(credential)) = saved {

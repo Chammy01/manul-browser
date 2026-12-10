@@ -27,8 +27,11 @@ use super::{
     site::{own_popup, popup_geometry},
     unix_now, window_hwnd,
 };
+use crate::vault::{HELLO_UNAVAILABLE, Unlock, VaultError, VaultStatus, migrate_to_v2};
 
-const IDLE: Duration = Duration::from_secs(300);
+const WAITING_FOR_HELLO: &str = "Waiting for Windows Hello…";
+/// The typed confirmation the passwords page sends with "Reset vault".
+const RESET_CONFIRMATION: &str = "RESET";
 const SAVE_INTERVAL: Duration = Duration::from_secs(10);
 const SET_UP_HELLO: &str = "Set up Windows Hello in Windows Settings to reveal passwords";
 
@@ -80,21 +83,11 @@ impl Popup {
     }
 }
 
+/// The vault key is shared by the whole process (`Vault`, v0.1.9 H2); this is
+/// only the page request waiting on the Windows Hello prompt, if any.
 #[derive(Default)]
 struct Access {
-    unlocked: Option<(Document, Instant)>,
     verifying: Option<(Document, String)>,
-}
-
-impl Access {
-    fn remaining(&self, document: &Document, now: Instant) -> Duration {
-        self.unlocked
-            .as_ref()
-            .filter(|(unlocked, _)| unlocked == document)
-            .map_or(Duration::ZERO, |(_, last)| {
-                IDLE.saturating_sub(now.duration_since(*last))
-            })
-    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -119,6 +112,22 @@ enum Operation {
     Import(bool),
 }
 
+/// Work that waits for the one Windows Hello prompt (spec 4.3).
+pub(super) enum Pending {
+    Manage(Management),
+    Fill {
+        tab: i32,
+        generation: u64,
+        origin: String,
+        id: i64,
+    },
+    Save {
+        origin: String,
+        username: String,
+        password: SecretString,
+    },
+}
+
 pub(super) enum PasswordsAction {
     KeyClicked(f32),
     Fill,
@@ -127,7 +136,7 @@ pub(super) enum PasswordsAction {
     Dismiss(u64),
     Save(u64, SharedString),
     Never(u64),
-    Verified(Box<Management>, bool),
+    Unlocked(Box<Pending>, Result<(), VaultError>),
 }
 
 impl Browser {
@@ -151,33 +160,59 @@ impl Browser {
         match action {
             Pw::KeyClicked(x) => return self.show_fill(window, x),
             Pw::Fill => return self.show_fill(window, default_anchor(window)),
-            Pw::Verified(pending, verified) => {
-                let mut access = self.passwords.access.borrow_mut();
-                if !access
-                    .verifying
-                    .as_ref()
-                    .is_some_and(|(_, request)| request == &pending.request)
-                {
-                    return Ok(());
+            Pw::Unlocked(pending, result) => {
+                self.hello_waiting(window, false);
+                let result = result.map_err(|error| self.unlock_message(&error));
+                match *pending {
+                    Pending::Manage(pending) => {
+                        let mut access = self.passwords.access.borrow_mut();
+                        if !access
+                            .verifying
+                            .as_ref()
+                            .is_some_and(|(_, request)| request == &pending.request)
+                        {
+                            return Ok(());
+                        }
+                        access.verifying = None;
+                        drop(access);
+                        if !self.password_document(&pending.document) {
+                            return Ok(());
+                        }
+                        let result = match result {
+                            Ok(()) => self.execute_password_operation(window, &pending),
+                            Err(message) => Err(message.into()),
+                        };
+                        if let Some(response) = result.transpose() {
+                            self.page_reply(
+                                pending.document.tab,
+                                pending.document.generation,
+                                &pending.request,
+                                response,
+                            )?;
+                        }
+                    }
+                    Pending::Fill {
+                        tab,
+                        generation,
+                        origin,
+                        id,
+                    } => match result {
+                        Ok(()) => self.fill_login(window, tab, generation, &origin, id)?,
+                        Err(message) => self.tab_toast(window, message),
+                    },
+                    Pending::Save {
+                        origin,
+                        username,
+                        password,
+                    } => match result {
+                        Ok(()) => {
+                            self.store_login(&origin, &username, &password)?;
+                            self.notify_pages(window, PageData::Passwords)?;
+                        }
+                        Err(message) => self.tab_toast(window, message),
+                    },
                 }
-                access.verifying = None;
-                drop(access);
-                if !self.password_document(&pending.document) {
-                    return Ok(());
-                }
-                let result = if verified {
-                    self.execute_password_operation(window, &pending)
-                } else {
-                    Err("Windows Hello did not verify your identity.".into())
-                };
-                if let Some(response) = result.transpose() {
-                    self.page_reply(
-                        pending.document.tab,
-                        pending.document.generation,
-                        &pending.request,
-                        response,
-                    )?;
-                }
+                self.publish_passwords(window);
                 return Ok(());
             }
             _ => {}
@@ -214,30 +249,21 @@ impl Browser {
                     ..
                 },
             ) => {
-                let Some(view) = self
-                    .views
-                    .get(&tab)
-                    .filter(|view| view.generation == generation)
-                else {
-                    return Ok(());
-                };
-                if self.tabs.active().id != tab
-                    || TabView::login_origin(&self.tabs.active().record.url).as_deref()
-                        != Some(&origin)
-                {
-                    return Ok(());
-                }
                 if let Some(id) = usize::try_from(index)
                     .ok()
                     .and_then(|index| accounts.get(index))
-                    && let Some(credential) = self.store.credential(*id)?
-                    && credential.origin == origin
                 {
-                    let bytes = self.vault.unprotect(&credential.password)?;
-                    let password = SecretString::new(std::str::from_utf8(&bytes)?.to_owned());
-                    view.view
-                        .fill_login(&origin, &credential.username, &password)?;
-                    self.persist.touch_credential(credential.id, unix_now())?;
+                    if self.vault.status() == VaultStatus::V2Locked {
+                        let pending = Pending::Fill {
+                            tab,
+                            generation,
+                            origin,
+                            id: *id,
+                        };
+                        self.begin_unlock(window, pending)?;
+                    } else {
+                        self.fill_login(window, tab, generation, &origin, *id)?;
+                    }
                 }
             }
             (Pw::Manage(_), Popup::Fill { .. }) => {
@@ -254,8 +280,18 @@ impl Browser {
                 },
             ) => {
                 if !self.persist.is_private() && !self.store.is_never_save(&origin)? {
-                    self.store_login(&origin, &username, &password)?;
-                    self.notify_pages(window, PageData::Passwords)?;
+                    if self.vault.status() == VaultStatus::V2Locked {
+                        // D2: one Hello prompt on the Save click, then cached.
+                        let pending = Pending::Save {
+                            origin,
+                            username: username.to_string(),
+                            password,
+                        };
+                        self.begin_unlock(window, pending)?;
+                    } else {
+                        self.store_login(&origin, &username, &password)?;
+                        self.notify_pages(window, PageData::Passwords)?;
+                    }
                 }
             }
             (Pw::Never(_), Popup::Save { origin, .. }) => {
@@ -277,13 +313,105 @@ impl Browser {
         if self.persist.is_private() {
             return Ok(None);
         }
-        let password = self.vault.protect(password.expose().as_bytes())?;
+        let (password, vault_version) =
+            self.vault
+                .seal(origin, username, password.expose().as_bytes())?;
         Ok(self.persist.save_credential(&NewCredential {
             origin,
             username,
             password: &password,
             created_at: unix_now(),
+            vault_version,
         })?)
+    }
+
+    /// Fill `id` into its tab if that tab still shows the same login page.
+    fn fill_login(
+        &mut self,
+        _window: &AppWindow,
+        tab: i32,
+        generation: u64,
+        origin: &str,
+        id: i64,
+    ) -> AppResult {
+        let Some(view) = self
+            .views
+            .get(&tab)
+            .filter(|view| view.generation == generation)
+        else {
+            return Ok(());
+        };
+        if self.tabs.active().id != tab
+            || TabView::login_origin(&self.tabs.active().record.url).as_deref() != Some(origin)
+        {
+            return Ok(());
+        }
+        if let Some(credential) = self.store.credential(id)?
+            && credential.origin == origin
+        {
+            let bytes = self.vault.open(
+                &credential.origin,
+                &credential.username,
+                &credential.password,
+                credential.vault_version,
+            )?;
+            let password = SecretString::new(std::str::from_utf8(&bytes)?.to_owned());
+            view.view
+                .fill_login(origin, &credential.username, &password)?;
+            self.persist.touch_credential(credential.id, unix_now())?;
+        }
+        Ok(())
+    }
+
+    /// Show or clear the in-app "Waiting for Windows Hello…" state. Only used
+    /// for actions the user just started.
+    fn hello_waiting(&self, window: &AppWindow, waiting: bool) {
+        self.hold_toast(window, if waiting { WAITING_FOR_HELLO } else { "" });
+    }
+
+    fn unlock_message(&self, error: &VaultError) -> String {
+        match error {
+            VaultError::HelloUnavailable if self.vault.status() == VaultStatus::V1Dpapi => {
+                SET_UP_HELLO.into()
+            }
+            VaultError::HelloUnavailable => HELLO_UNAVAILABLE.into(),
+            other => other.to_string(),
+        }
+    }
+
+    /// One Windows Hello prompt for `pending`. A v1 vault is upgraded to v2
+    /// inside the prompt's completion (same turn, before anything else can
+    /// seal), and a failed migration reverts to v1 with every row untouched.
+    fn begin_unlock(&mut self, window: &AppWindow, pending: Pending) -> AppResult {
+        let Some(owner) = window_hwnd(window.window()) else {
+            return Err("The Manul window is unavailable.".into());
+        };
+        self.hello_waiting(window, true);
+        let dispatch = Rc::downgrade(&self.dispatch);
+        let vault = self.vault.clone();
+        let store = self.store.clone();
+        self.vault.unlock(
+            owner,
+            Box::new(move |result| {
+                let result = match result {
+                    Ok(Unlock::Unlocked) => Ok(()),
+                    Ok(Unlock::Enrolled(meta)) => {
+                        migrate_to_v2(&store, &*vault, &meta).inspect_err(|_| {
+                            // Nothing was persisted: back to a plain v1 vault.
+                            vault.load_meta(None);
+                        })
+                    }
+                    Err(error) => Err(error),
+                };
+                if let Some(dispatch) = dispatch.upgrade() {
+                    dispatch.send(Action::Passwords(PasswordsAction::Unlocked(
+                        Box::new(pending),
+                        result,
+                    )));
+                }
+            }),
+        );
+        Ok(())
     }
 
     fn new_popup(&mut self) -> AppResult<u64> {
@@ -456,8 +584,10 @@ impl Browser {
     }
 
     fn same_password(&self, row: &Credential, password: &SecretString) -> bool {
+        // A locked vault cannot compare: treat the password as changed (no
+        // silent decrypt, spec 4.3).
         self.vault
-            .unprotect(&row.password)
+            .open(&row.origin, &row.username, &row.password, row.vault_version)
             .is_ok_and(|bytes| bytes.as_slice() == password.expose().as_bytes())
     }
 
@@ -483,11 +613,6 @@ impl Browser {
             .is_some_and(|(document, _)| !self.password_document(document))
         {
             access.verifying = None;
-        }
-        if access.unlocked.as_ref().is_some_and(|(document, last)| {
-            last.elapsed() >= IDLE || !self.password_document(document)
-        }) {
-            access.unlocked = None;
         }
         let tab = self.tabs.active();
         let saved = TabView::login_origin(&tab.record.url)
@@ -551,13 +676,34 @@ impl Browser {
                     "rows": rows,
                     "never": self.store.never_save()?,
                     "private": self.persist.is_private(),
-                    "remaining": self.passwords.access.borrow().remaining(&document, Instant::now()).as_millis() as u64,
+                    "remaining": self.vault.remaining().as_millis() as u64,
+                    "vault": match self.vault.status() {
+                        VaultStatus::V1Dpapi => "v1",
+                        VaultStatus::V2Locked => "locked",
+                        VaultStatus::V2Unlocked => "unlocked",
+                    },
+                    "hello": self.vault.status() != VaultStatus::V1Dpapi || self.vault.hello_available(),
                 })));
             }
             "passwords.lock" => {
-                let mut access = self.passwords.access.borrow_mut();
-                access.unlocked = None;
-                access.verifying = None;
+                self.vault.lock();
+                self.passwords.access.borrow_mut().verifying = None;
+                return Ok(Some(Value::Null));
+            }
+            "passwords.resetVault" => {
+                if self.persist.is_private() {
+                    return Err("Manage saved passwords in a regular window.".into());
+                }
+                if payload["confirm"].as_str() != Some(RESET_CONFIRMATION) {
+                    return Err("Type RESET to confirm.".into());
+                }
+                if self.vault.status() == VaultStatus::V1Dpapi {
+                    return Err("There is no Windows Hello vault to reset.".into());
+                }
+                self.store.reset_vault()?;
+                self.vault.reset();
+                self.publish_passwords(window);
+                self.notify_pages(window, PageData::Passwords)?;
                 return Ok(Some(Value::Null));
             }
             "passwords.delete" | "passwords.removeNever" => {
@@ -606,37 +752,18 @@ impl Browser {
             request: request_id.to_owned(),
             operation,
         };
-        if !self
-            .passwords
-            .access
-            .borrow()
-            .remaining(&pending.document, Instant::now())
-            .is_zero()
-        {
+        if self.vault.status() == VaultStatus::V2Unlocked {
             return self.execute_password_operation(window, &pending);
         }
         if self.passwords.access.borrow().verifying.is_some() {
             return Err("Finish the Windows Hello prompt first.".into());
         }
-        if !self.vault.hello_available() {
+        if self.vault.status() == VaultStatus::V1Dpapi && !self.vault.hello_available() {
             return Err(SET_UP_HELLO.into());
         }
-        let owner = window_hwnd(window.window()).ok_or("The Manul window is unavailable.")?;
         self.passwords.access.borrow_mut().verifying =
             Some((pending.document.clone(), request_id.to_owned()));
-        let dispatch = Rc::downgrade(&self.dispatch);
-        self.vault.verify(
-            owner,
-            "Unlock your saved passwords in Manul",
-            Box::new(move |verified| {
-                if let Some(dispatch) = dispatch.upgrade() {
-                    dispatch.send(Action::Passwords(PasswordsAction::Verified(
-                        Box::new(pending),
-                        verified,
-                    )));
-                }
-            }),
-        );
+        self.begin_unlock(window, Pending::Manage(pending))?;
         Ok(None)
     }
 
@@ -645,8 +772,6 @@ impl Browser {
         window: &AppWindow,
         pending: &Management,
     ) -> AppResult<Option<Value>> {
-        self.passwords.access.borrow_mut().unlocked =
-            Some((pending.document.clone(), Instant::now()));
         let result = match &pending.operation {
             Operation::Unlock => Value::Null,
             Operation::Reveal(id) => {
@@ -654,7 +779,12 @@ impl Browser {
                     .store
                     .credential(*id)?
                     .ok_or("That password no longer exists.")?;
-                let bytes = self.vault.unprotect(&row.password)?;
+                let bytes = self.vault.open(
+                    &row.origin,
+                    &row.username,
+                    &row.password,
+                    row.vault_version,
+                )?;
                 let view = self
                     .views
                     .get(&pending.document.tab)
@@ -671,7 +801,12 @@ impl Browser {
                     .store
                     .credential(*id)?
                     .ok_or("That password no longer exists.")?;
-                let bytes = self.vault.unprotect(&row.password)?;
+                let bytes = self.vault.open(
+                    &row.origin,
+                    &row.username,
+                    &row.password,
+                    row.vault_version,
+                )?;
                 let owner =
                     window_hwnd(window.window()).ok_or("The Manul window is unavailable.")?;
                 crate::vault::copy_password(owner, std::str::from_utf8(&bytes)?)?;
@@ -766,33 +901,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unlock_is_document_bound_and_expires_after_five_minutes() {
-        let document = Document {
-            tab: 1,
-            generation: 1,
-            epoch: 1,
-            nonce: "first".into(),
-        };
-        let now = Instant::now();
-        let access = Access {
-            unlocked: Some((document.clone(), now)),
-            verifying: None,
-        };
-        assert_eq!(
-            access.remaining(&document, now + Duration::from_secs(299)),
-            Duration::from_secs(1)
-        );
-        assert!(access.remaining(&document, now + IDLE).is_zero());
-        assert!(
-            access
-                .remaining(
-                    &Document {
-                        nonce: "next".into(),
-                        ..document
-                    },
-                    now
-                )
-                .is_zero()
-        );
+    fn reset_confirmation_is_the_exact_word() {
+        assert_eq!(RESET_CONFIRMATION, "RESET");
+        assert!(HELLO_UNAVAILABLE.contains("Reset the vault"));
     }
 }
