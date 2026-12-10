@@ -1,0 +1,44 @@
+# cargo-deny configuration (v0.1.9 M4/L5). Run: cargo deny --locked check
+# Manul ships only for Windows, so the graph is limited to that target; the
+# Linux/macOS-only crates in Cargo.lock are neither audited nor licence-checked.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+# Vulnerabilities, unsound and yanked crates fail the check.
+yanked = "deny"
+unsound = "all"
+# Unmaintained: only direct workspace dependencies fail; transitive ones
+# (chrono and pin-utils via slint) warn and are tracked in .cargo/audit.toml.
+unmaintained = "workspace"
+
+[licenses]
+# Licences that are acceptable for this GPL-3.0-or-later application.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "MPL-2.0",
+    "CC0-1.0",
+    "Unlicense",
+    "BSL-1.0",            # clipboard-win, error-code (via slint/arboard)
+    "CDLA-Permissive-2.0", # webpki-roots (via ureq): CA certificate data
+    "GPL-3.0-or-later",
+    "GPL-3.0-only",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace members depend on each other by path, without versions.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

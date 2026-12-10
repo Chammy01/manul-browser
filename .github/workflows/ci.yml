@@ -14,21 +14,26 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+# Every third-party action is pinned to a full commit SHA (a moving tag can be
+# re-pointed at malicious code); the tag it was resolved from is the comment.
+# Update with `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`.
 jobs:
   check:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # The toolchain version is the one in rust-toolchain.toml; keep them equal.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (branch tip)
         with:
+          toolchain: '1.99.1'
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
   # Required: fails on any vulnerability (cargo-audit's default), unsound or
   # yanked crate. Unmaintained advisories are printed as warnings only.
@@ -36,7 +41,21 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: taiki-e/install-action@cargo-audit
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
+        with:
+          tool: cargo-audit
       - name: Audit
         run: cargo audit --deny unsound --deny yanked
+
+  # Licences, bans, sources and advisories, restricted to the Windows target
+  # (see deny.toml).
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
+        with:
+          tool: cargo-deny
+      - name: Deny
+        run: cargo deny --locked check

@@ -1,0 +1,21 @@
+# cargo-audit configuration (v0.1.9 M4/L5). `cargo audit` reads Cargo.lock, which
+# lists every platform; Manul ships only for x86_64-pc-windows-msvc.
+#
+# Each ignore below is an *unmaintained* notice for a crate that
+# `cargo tree --target x86_64-pc-windows-msvc -i <crate>` shows is NOT built for
+# Windows (verified 2026-12-10). Vulnerabilities, unsound and yanked crates are
+# never ignored. Re-check these when Cargo.lock changes (weekly CI run).
+#
+# Deliberately NOT ignored, so they stay visible as warnings:
+#   chrono 0.4.45  (RUSTSEC-2026-0543) pulled in by slint (i-slint-core)
+#   pin-utils 0.1.1 (RUSTSEC-2026-0441) pulled in by slint-build (spin_on)
+# Both are slint-internal; revisit when slint is upgraded.
+[advisories]
+ignore = [
+    "RUSTSEC-2025-0141", # bincode: not built for Windows
+    "RUSTSEC-2026-0192", # ttf-parser: not built for Windows
+    "RUSTSEC-2026-0371", # zbus_names: Linux D-Bus only
+    "RUSTSEC-2026-0370", # zvariant: Linux D-Bus only
+    "RUSTSEC-2026-0372", # zvariant_derive: Linux D-Bus only
+]
+informational_warnings = ["unmaintained"]

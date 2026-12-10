@@ -1,0 +1,6 @@
+# Pinned so a new stable release cannot change CI or local builds unannounced.
+# Keep equal to `toolchain:` in .github/workflows/ci.yml.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
