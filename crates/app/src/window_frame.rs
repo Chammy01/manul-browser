@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use crate::vault::{Vault, lock_on_session_change};
+use crate::vault::{Vault, lock_on_window_message};
 use manul_ui::{AppWindow, Motion};
 use slint::ComponentHandle;
 
@@ -18,7 +18,7 @@ use windows::Win32::{
             GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP,
             HTTOPLEFT, HTTOPRIGHT, IsZoomed, SIZE_MINIMIZED, SPI_GETCLIENTAREAANIMATION,
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW, WM_NCDESTROY, WM_NCHITTEST,
-            WM_SETTINGCHANGE, WM_SIZE, WM_WTSSESSION_CHANGE,
+            WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_SIZE, WM_WTSSESSION_CHANGE,
         },
     },
 };
@@ -47,8 +47,8 @@ pub(crate) fn install<F: Fn() + 'static>(
     window.global::<Motion>().set_reduced(reduced_motion());
     let window = window.as_weak();
     install_subclass(hwnd, move |message, wparam| {
-        if message == WM_WTSSESSION_CHANGE {
-            lock_on_session_change(&*vault, wparam);
+        if message == WM_WTSSESSION_CHANGE || message == WM_POWERBROADCAST {
+            lock_on_window_message(&*vault, message, wparam);
         } else if message == WM_SETTINGCHANGE {
             if let Some(window) = window.upgrade() {
                 window.global::<Motion>().set_reduced(reduced_motion());
@@ -113,6 +113,7 @@ unsafe extern "system" fn subclass<F: Fn(u32, usize) + 'static>(
         drop(unsafe { Rc::from_raw(callback) });
     } else if message == WM_SETTINGCHANGE
         || message == WM_WTSSESSION_CHANGE
+        || message == WM_POWERBROADCAST
         || (message == WM_SIZE && wparam.0 != SIZE_MINIMIZED as usize)
     {
         // Keep the callback alive if forwarding this message destroys the HWND.

@@ -298,11 +298,18 @@ impl Keys {
         }
     }
 
-    fn key(&mut self, now: Instant) -> Result<[u8; 32], VaultError> {
+    /// Run `f` with the vault key borrowed in place. The key is never
+    /// copied out by value, so no unwiped plain copy of `VK` is left on
+    /// the stack.
+    fn with_key<T>(
+        &mut self,
+        now: Instant,
+        f: impl FnOnce(&[u8; 32]) -> Result<T, VaultError>,
+    ) -> Result<T, VaultError> {
         self.expire(now);
         let vk = self.vk.as_ref().ok_or(VaultError::Locked)?;
         self.last_used = Some(now);
-        Ok(**vk)
+        f(vk)
     }
 
     /// Seal with `VK`. Only valid for a v2 vault (a v1 vault is sealed by DPAPI
@@ -314,8 +321,7 @@ impl Keys {
         plain: &[u8],
         now: Instant,
     ) -> Result<Vec<u8>, VaultError> {
-        let vk = Zeroizing::new(self.key(now)?);
-        seal_row(&vk, origin, username, plain)
+        self.with_key(now, |vk| seal_row(vk, origin, username, plain))
     }
 
     pub fn open(
@@ -325,8 +331,7 @@ impl Keys {
         blob: &[u8],
         now: Instant,
     ) -> Result<Zeroizing<Vec<u8>>, VaultError> {
-        let vk = Zeroizing::new(self.key(now)?);
-        open_row(&vk, origin, username, blob)
+        self.with_key(now, |vk| open_row(vk, origin, username, blob))
     }
 }
 
