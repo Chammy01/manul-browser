@@ -161,6 +161,7 @@ export component AppWindow inherits Window {
     callback address-focus-changed(bool);
     callback suggest-move(int);
     callback suggest-activate();
+    callback suggest-dismiss();
     // ---- M4 ---------------------------------------------------------- contract
     in property <bool> private-window;          // lavender private theme
     in property <string> container-name;        // active tab's container ("" = default)
@@ -326,6 +327,7 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if (event.text == Key.Escape && address.has-focus) {
+                if (root.suggest-open) { root.suggest-dismiss(); }
                 root.address-text = root.previous-address;
                 chrome.focus();
                 return accept;

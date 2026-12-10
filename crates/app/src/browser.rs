@@ -625,18 +625,21 @@ impl Browser {
         let focus_stamp = self.focus_stamp.clone();
         window.window().on_winit_window_event(move |window, event| {
             match event {
-                WindowEvent::Focused(true) => focus_stamp.set(next_focus_stamp()),
+                WindowEvent::Focused(true) => {
+                    focus_stamp.set(next_focus_stamp());
+                    dispatcher.send(Action::Suggest(suggest::SuggestAction::WindowActive(true)));
+                }
                 WindowEvent::Focused(false) => {
-                    dispatcher.send(Action::Suggest(suggest::SuggestAction::Dismiss));
+                    dispatcher.send(Action::Suggest(suggest::SuggestAction::WindowActive(false)));
                 }
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                     dispatcher.send(Action::DismissShieldsPanel);
-                    dispatcher.send(Action::Suggest(suggest::SuggestAction::Dismiss));
+                    dispatcher.send(Action::Suggest(suggest::SuggestAction::Reposition));
                     dispatcher.send(Action::SyncWindow);
                 }
                 WindowEvent::Moved(_) => {
                     dispatcher.send(Action::DismissShieldsPanel);
-                    dispatcher.send(Action::Suggest(suggest::SuggestAction::Dismiss));
+                    dispatcher.send(Action::Suggest(suggest::SuggestAction::Reposition));
                 }
                 WindowEvent::MouseInput {
                     state: ElementState::Released,

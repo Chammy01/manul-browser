@@ -5,7 +5,7 @@
 //! field keeps the keyboard, so the arrows, Enter and Esc arrive from the main
 //! window as `SuggestAction`s and the popup only draws the list.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use manul_engine::{display_url, is_search_query};
 use manul_ui::{AddressSuggest, AppWindow, SuggestRow};
@@ -24,6 +24,11 @@ const HISTORY_ROWS: usize = 4;
 const SEARCH_ROWS: usize = 3;
 /// Matches the exit transition in `address-suggest.slint` (`Motion.quick`).
 const CLOSE_DELAY: Duration = Duration::from_millis(120);
+/// How long a focus/activation loss must persist before it hides the popup.
+/// Showing the popup can itself blip the main window's activation; a loss
+/// that is undone inside this grace (the usual case) never hides it, while a
+/// real loss (page click, Alt-Tab, Esc moving focus) hides it on expiry.
+const DEACTIVATION_GRACE: Duration = Duration::from_millis(150);
 
 #[derive(Default)]
 pub(super) struct SuggestState {
@@ -34,6 +39,110 @@ pub(super) struct SuggestState {
     /// What the user typed, restored when the highlight leaves the list.
     typed: String,
     closing: Timer,
+    visibility: SuggestVisibility,
+}
+
+/// Popup visibility as a pure function of explicit inputs, with hysteresis:
+/// a focus/activation loss only hides the popup once it is confirmed by
+/// `DeactivationExpired` for the epoch the loss began in. Restoring focus or
+/// activation before expiry cancels the pending hide, so a transient blip
+/// caused by showing the popup itself cannot toggle it closed (which would
+/// restore focus, reopen it, and loop). Explicit dismissal (Esc, activating
+/// a row) and an empty suggestion list hide immediately.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct SuggestVisibility {
+    address_focused: bool,
+    window_active: bool,
+    suggestion_count: usize,
+    user_dismissed: bool,
+    visible: bool,
+    pending_epoch: Option<u64>,
+    epoch: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SuggestVisibilityEvent {
+    AddressFocus(bool),
+    WindowActive(bool),
+    Suggestions(usize),
+    Edited,
+    Dismiss,
+    DeactivationExpired(u64),
+}
+
+impl SuggestVisibility {
+    fn should_show(self) -> bool {
+        self.address_focused
+            && self.window_active
+            && self.suggestion_count > 0
+            && !self.user_dismissed
+    }
+
+    /// Applies one event. Returns the epoch to schedule a deactivation
+    /// confirmation for when this event began a pending hide.
+    fn apply(&mut self, event: SuggestVisibilityEvent) -> Option<u64> {
+        match event {
+            SuggestVisibilityEvent::AddressFocus(true) => {
+                self.address_focused = true;
+                self.window_active = true;
+                self.user_dismissed = false;
+                self.pending_epoch = None;
+                self.visible = self.should_show();
+            }
+            SuggestVisibilityEvent::AddressFocus(false) => {
+                self.address_focused = false;
+                return self.begin_deactivation();
+            }
+            SuggestVisibilityEvent::WindowActive(true) => {
+                self.window_active = true;
+                if self.address_focused {
+                    self.pending_epoch = None;
+                    self.visible = self.should_show();
+                }
+            }
+            SuggestVisibilityEvent::WindowActive(false) => {
+                self.window_active = false;
+                return self.begin_deactivation();
+            }
+            SuggestVisibilityEvent::Suggestions(count) => {
+                self.suggestion_count = count;
+                if count == 0 {
+                    self.pending_epoch = None;
+                    self.visible = false;
+                } else if self.pending_epoch.is_none() {
+                    self.visible = self.should_show();
+                }
+            }
+            SuggestVisibilityEvent::Edited => {
+                self.address_focused = true;
+                self.window_active = true;
+                self.user_dismissed = false;
+                self.pending_epoch = None;
+                self.visible = self.should_show();
+            }
+            SuggestVisibilityEvent::Dismiss => {
+                self.user_dismissed = true;
+                self.pending_epoch = None;
+                self.visible = false;
+            }
+            SuggestVisibilityEvent::DeactivationExpired(epoch) => {
+                if self.pending_epoch == Some(epoch) {
+                    self.pending_epoch = None;
+                    self.visible = self.should_show();
+                }
+            }
+        }
+        None
+    }
+
+    fn begin_deactivation(&mut self) -> Option<u64> {
+        if self.visible && self.pending_epoch.is_none() {
+            self.epoch = self.epoch.wrapping_add(1);
+            self.pending_epoch = Some(self.epoch);
+            return Some(self.epoch);
+        }
+        None
+    }
 }
 
 /// What a row does, and what deleting it deletes.
@@ -65,13 +174,20 @@ impl Entry {
 }
 
 pub(super) enum SuggestAction {
-    /// The address field got focus (its text is selected).
-    Focus,
+    /// The address field gained or lost focus (its text is selected on gain).
+    AddressFocus(bool),
+    /// The main window gained or lost activation.
+    WindowActive(bool),
+    /// A deactivation grace period elapsed; carries the reducer epoch.
+    DeactivationExpired(u64),
     Edited(String),
     Move(i32),
     Activate(Option<usize>),
     Remove(usize),
+    /// Explicit dismissal (Esc in the field, choosing a row).
     Dismiss,
+    /// The main window moved or resized: keep the popup aligned under it.
+    Reposition,
 }
 
 /// The next highlight for an arrow key. The cycle is
@@ -99,6 +215,20 @@ fn split_match(title: &str, query: &str) -> (String, String) {
     }
 }
 
+/// Makes the popup owned by the main window and no-activate, so showing it
+/// cannot take activation (and with it keyboard focus) from the address
+/// field. Must run before `show()` and after any geometry change, because
+/// winit rewrites the extended styles on geometry/visibility changes.
+fn mark_noactivate(owner: &AppWindow, popup: &AddressSuggest) {
+    if let (Some(owner), Some(card)) = (window_hwnd(owner.window()), window_hwnd(popup.window())) {
+        unsafe {
+            SetWindowLongPtrW(card, GWLP_HWNDPARENT, owner.0 as isize);
+            let style = GetWindowLongPtrW(card, GWL_EXSTYLE);
+            SetWindowLongPtrW(card, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+        }
+    }
+}
+
 fn initial(text: &str) -> String {
     text.chars()
         .find(|character| character.is_alphanumeric())
@@ -111,12 +241,10 @@ impl Browser {
     pub(super) fn connect_suggest(&self, window: &AppWindow) {
         let dispatch = self.dispatch.clone();
         window.on_address_focus_changed(move |focused| {
-            dispatch.send(Action::Suggest(if focused {
-                SuggestAction::Focus
-            } else {
-                SuggestAction::Dismiss
-            }))
+            dispatch.send(Action::Suggest(SuggestAction::AddressFocus(focused)))
         });
+        let dispatch = self.dispatch.clone();
+        window.on_suggest_dismiss(move || dispatch.send(Action::Suggest(SuggestAction::Dismiss)));
         let dispatch = self.dispatch.clone();
         window.on_address_edited(move |text| {
             dispatch.send(Action::Suggest(SuggestAction::Edited(text.to_string())))
@@ -131,15 +259,55 @@ impl Browser {
         });
     }
 
+    /// Feeds the visibility reducer and reconciles the physical popup with
+    /// it: schedules a deactivation confirmation when one begins, and hides
+    /// the popup whenever the reducer says it should not be visible.
+    fn apply_suggest_visibility(&mut self, window: &AppWindow, event: SuggestVisibilityEvent) {
+        if let Some(epoch) = self.suggest.visibility.apply(event) {
+            let dispatch = Rc::downgrade(&self.dispatch);
+            Timer::single_shot(DEACTIVATION_GRACE, move || {
+                if let Some(dispatch) = dispatch.upgrade() {
+                    dispatch.send(Action::Suggest(SuggestAction::DeactivationExpired(epoch)));
+                }
+            });
+        }
+        if !self.suggest.visibility.visible {
+            self.hide_suggest(window);
+        }
+    }
+
     pub(super) fn suggest_action(
         &mut self,
         window: &AppWindow,
         action: SuggestAction,
     ) -> AppResult {
         match action {
-            SuggestAction::Focus => self.update_suggest(window, "")?,
-            SuggestAction::Edited(text) => self.update_suggest(window, &text)?,
-            SuggestAction::Dismiss => self.hide_suggest(window),
+            SuggestAction::AddressFocus(true) => {
+                self.apply_suggest_visibility(window, SuggestVisibilityEvent::AddressFocus(true));
+                self.update_suggest(window, "")?;
+            }
+            SuggestAction::AddressFocus(false) => {
+                self.apply_suggest_visibility(window, SuggestVisibilityEvent::AddressFocus(false));
+            }
+            SuggestAction::WindowActive(active) => {
+                self.apply_suggest_visibility(window, SuggestVisibilityEvent::WindowActive(active));
+            }
+            SuggestAction::DeactivationExpired(epoch) => {
+                self.apply_suggest_visibility(
+                    window,
+                    SuggestVisibilityEvent::DeactivationExpired(epoch),
+                );
+            }
+            SuggestAction::Edited(text) => {
+                self.apply_suggest_visibility(window, SuggestVisibilityEvent::Edited);
+                self.update_suggest(window, &text)?;
+            }
+            SuggestAction::Dismiss => {
+                self.apply_suggest_visibility(window, SuggestVisibilityEvent::Dismiss);
+            }
+            SuggestAction::Reposition if self.suggest.open => {
+                self.place_suggest(window);
+            }
             SuggestAction::Move(delta) if self.suggest.open => {
                 let selected = step(self.suggest.selected, delta, self.suggest.entries.len());
                 self.select_suggestion(window, selected);
@@ -152,7 +320,7 @@ impl Browser {
                 else {
                     return Ok(());
                 };
-                self.hide_suggest(window);
+                self.apply_suggest_visibility(window, SuggestVisibilityEvent::Dismiss);
                 // Back to the page: the same hand-off Enter in the field does.
                 super::focus_chrome(window.window());
                 match entry {
@@ -292,7 +460,11 @@ impl Browser {
             push(&mut rows, &mut entries, Entry::Typed(input.to_owned()), row);
         }
 
-        if rows.is_empty() {
+        let count = rows.len();
+        self.suggest
+            .visibility
+            .apply(SuggestVisibilityEvent::Suggestions(count));
+        if count == 0 || !self.suggest.visibility.visible {
             self.hide_suggest(window);
             return Ok(());
         }
@@ -325,8 +497,37 @@ impl Browser {
         popup.set_row_count(rows.len() as i32);
         popup.set_rows(ModelRc::new(VecModel::from(rows)));
         popup.set_selected(-1);
-        let Some((origin, _, scale)) = popup_geometry(window) else {
+        if !self.place_suggest(window) {
             return Ok(());
+        }
+        if !self.suggest.open {
+            // `place_suggest` has just marked the popup no-activate; mark it
+            // again after the show in case showing rewrote the styles.
+            popup.show()?;
+            let popup = self.suggest.popup.as_ref().expect("suggest popup created");
+            mark_noactivate(window, popup);
+            popup.window().with_winit_window(|native| {
+                use slint::winit_030::winit::platform::windows::WindowExtWindows;
+                native.set_skip_taskbar(true);
+            });
+            self.suggest.open = true;
+        }
+        popup.set_open(true);
+        window.set_suggest_open(true);
+        Ok(())
+    }
+
+    /// Sizes and positions the popup under the address field. Geometry goes
+    /// through winit, which rewrites the window's extended styles from its
+    /// own flags on every change and so drops a manually added
+    /// `WS_EX_NOACTIVATE`; the popup is therefore (re)marked no-activate
+    /// after every placement, before any show that follows it.
+    fn place_suggest(&self, window: &AppWindow) -> bool {
+        let Some(popup) = &self.suggest.popup else {
+            return false;
+        };
+        let Some((origin, _, scale)) = popup_geometry(window) else {
+            return false;
         };
         let width = window.get_address_w().max(280.0);
         popup.window().set_size(LogicalSize::new(
@@ -337,28 +538,8 @@ impl Browser {
             origin.x + (f64::from(window.get_address_x()) * scale).round() as i32,
             origin.y + (f64::from(window.get_chrome_height() - 3.0) * scale).round() as i32,
         ));
-        if !self.suggest.open {
-            popup.show()?;
-            // No-activate and owned by the main window: the address field
-            // keeps the keyboard and the popup stays above the page.
-            if let (Some(owner), Some(card)) =
-                (window_hwnd(window.window()), window_hwnd(popup.window()))
-            {
-                unsafe {
-                    SetWindowLongPtrW(card, GWLP_HWNDPARENT, owner.0 as isize);
-                    let style = GetWindowLongPtrW(card, GWL_EXSTYLE);
-                    SetWindowLongPtrW(card, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
-                }
-            }
-            popup.window().with_winit_window(|native| {
-                use slint::winit_030::winit::platform::windows::WindowExtWindows;
-                native.set_skip_taskbar(true);
-            });
-            self.suggest.open = true;
-        }
-        popup.set_open(true);
-        window.set_suggest_open(true);
-        Ok(())
+        mark_noactivate(window, popup);
+        true
     }
 
     pub(super) fn hide_suggest(&mut self, window: &AppWindow) {
@@ -415,6 +596,122 @@ mod tests {
         // Longer than the title, and non-ASCII, never split a character.
         assert_eq!(split_match("é", "éé"), ("".into(), "é".into()));
         assert_eq!(split_match("Éclair", "é"), ("É".into(), "clair".into()));
+    }
+
+    fn focused_with(count: usize) -> SuggestVisibility {
+        let mut visibility = SuggestVisibility::default();
+        visibility.apply(SuggestVisibilityEvent::AddressFocus(true));
+        visibility.apply(SuggestVisibilityEvent::Suggestions(count));
+        visibility
+    }
+
+    #[test]
+    fn repeated_refresh_and_focus_events_never_toggle_the_popup() {
+        let mut visibility = focused_with(3);
+        assert!(visibility.visible);
+        for _ in 0..10 {
+            assert_eq!(
+                visibility.apply(SuggestVisibilityEvent::Suggestions(3)),
+                None
+            );
+            assert!(visibility.visible);
+            assert_eq!(
+                visibility.apply(SuggestVisibilityEvent::AddressFocus(true)),
+                None
+            );
+            assert!(visibility.visible);
+            assert_eq!(
+                visibility.apply(SuggestVisibilityEvent::WindowActive(true)),
+                None
+            );
+            assert!(visibility.visible);
+            assert_eq!(visibility.apply(SuggestVisibilityEvent::Edited), None);
+            assert!(visibility.visible);
+        }
+    }
+
+    #[test]
+    fn a_transient_deactivation_blip_does_not_hide_the_popup() {
+        let mut visibility = focused_with(3);
+        let epoch = visibility
+            .apply(SuggestVisibilityEvent::WindowActive(false))
+            .expect("deactivation begins a pending hide");
+        assert!(visibility.visible);
+        // Activation comes straight back (the popup showing caused the blip).
+        assert_eq!(
+            visibility.apply(SuggestVisibilityEvent::WindowActive(true)),
+            None
+        );
+        assert!(visibility.visible);
+        // The now-stale confirmation must not hide it either.
+        visibility.apply(SuggestVisibilityEvent::DeactivationExpired(epoch));
+        assert!(visibility.visible);
+    }
+
+    #[test]
+    fn a_real_focus_loss_hides_once_the_grace_expires() {
+        let mut visibility = focused_with(3);
+        let epoch = visibility
+            .apply(SuggestVisibilityEvent::AddressFocus(false))
+            .expect("focus loss begins a pending hide");
+        assert!(visibility.visible);
+        visibility.apply(SuggestVisibilityEvent::DeactivationExpired(epoch));
+        assert!(!visibility.visible);
+    }
+
+    #[test]
+    fn leaving_the_window_hides_after_the_grace() {
+        let mut visibility = focused_with(3);
+        let epoch = visibility
+            .apply(SuggestVisibilityEvent::WindowActive(false))
+            .expect("window deactivation begins a pending hide");
+        let stale = epoch;
+        visibility.apply(SuggestVisibilityEvent::DeactivationExpired(
+            stale.wrapping_add(1),
+        ));
+        assert!(visibility.visible, "a foreign epoch must be ignored");
+        visibility.apply(SuggestVisibilityEvent::DeactivationExpired(epoch));
+        assert!(!visibility.visible);
+    }
+
+    #[test]
+    fn dismiss_hides_immediately_and_a_refresh_does_not_resurrect_it() {
+        let mut visibility = focused_with(3);
+        visibility.apply(SuggestVisibilityEvent::Dismiss);
+        assert!(!visibility.visible);
+        visibility.apply(SuggestVisibilityEvent::Suggestions(3));
+        assert!(!visibility.visible);
+    }
+
+    #[test]
+    fn typing_after_a_dismiss_reopens_the_popup() {
+        let mut visibility = focused_with(3);
+        visibility.apply(SuggestVisibilityEvent::Dismiss);
+        assert!(!visibility.visible);
+        visibility.apply(SuggestVisibilityEvent::Edited);
+        assert!(visibility.visible);
+    }
+
+    #[test]
+    fn refocusing_after_a_dismiss_reopens_the_popup() {
+        let mut visibility = focused_with(3);
+        visibility.apply(SuggestVisibilityEvent::Dismiss);
+        visibility.apply(SuggestVisibilityEvent::AddressFocus(false));
+        visibility.apply(SuggestVisibilityEvent::AddressFocus(true));
+        assert!(visibility.visible);
+    }
+
+    #[test]
+    fn empty_suggestions_hide_it_and_fewer_rows_keep_it_open() {
+        // The row count after an X delete is a smaller refresh while the
+        // field stays focused: still visible, with the remaining rows.
+        let mut visibility = focused_with(3);
+        visibility.apply(SuggestVisibilityEvent::Suggestions(2));
+        assert!(visibility.visible);
+        visibility.apply(SuggestVisibilityEvent::Suggestions(1));
+        assert!(visibility.visible);
+        visibility.apply(SuggestVisibilityEvent::Suggestions(0));
+        assert!(!visibility.visible);
     }
 
     #[test]
