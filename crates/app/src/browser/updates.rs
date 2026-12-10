@@ -60,7 +60,7 @@ impl InstallState {
 
 enum DownloadMsg {
     Progress(u64, Option<u64>),
-    Done(Result<std::path::PathBuf, DownloadError>),
+    Done(Result<update::Staged, DownloadError>),
 }
 
 /// Shared by all windows.
@@ -359,16 +359,16 @@ impl Browser {
 
     fn finish_update_download(
         &mut self,
-        result: Result<std::path::PathBuf, DownloadError>,
+        result: Result<update::Staged, DownloadError>,
     ) -> InstallState {
         match result {
-            Ok(path) => {
+            Ok(staged) => {
                 // Bring every window back after the update even when Startup
                 // is "New tab" (D3); then hand off at exit.
                 if let Err(error) = self.store.set_restore_once(true) {
                     eprintln!("Manul update: {error}");
                 }
-                update::set_pending_installer(path);
+                update::set_pending_installer(staged);
                 // `main` saves every window, closes the engine, then starts
                 // the installer.
                 if let Err(error) = slint::quit_event_loop() {

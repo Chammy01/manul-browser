@@ -6,6 +6,7 @@
 //! tested without a network.
 
 use std::{
+    ffi::c_void,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -16,16 +17,44 @@ use std::{
     time::Duration,
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ed25519_dalek::{Signature, VerifyingKey};
 use manul_storage::UpdateNotice;
 use sha2::{Digest, Sha256};
+use windows::{
+    Win32::{
+        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, HANDLE, HLOCAL, LocalFree},
+        Security::{
+            Authorization::{
+                ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+                GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+            },
+            GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+            SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        },
+        Storage::FileSystem::CreateDirectoryW,
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    },
+    core::{PCWSTR, PWSTR},
+};
+
+#[path = "update_keys.rs"]
+mod update_keys;
 
 const API_URL: &str = "https://api.github.com/repos/Chammy01/manul-browser/releases/latest";
 const RELEASE_PAGE: &str = "https://github.com/Chammy01/manul-browser/releases/tag/";
 const DOWNLOAD_BASE: &str = "https://github.com/Chammy01/manul-browser/releases/download/";
 pub const SUMS_NAME: &str = "SHA256SUMS.txt";
+/// The detached signature of `SHA256SUMS.txt` (v0.1.9 H1).
+pub const SIG_NAME: &str = "SHA256SUMS.txt.sig";
 const MAX_SUMS: u64 = 64 * 1024;
+const MAX_SIG: u64 = 256;
+/// Domain separation: the key signs nothing but release checksum files.
+const SIG_DOMAIN: &[u8] = b"manul-release-sums-v1\n";
+const SIG_PREFIX: &str = "manul-sig-v1 ";
 pub const MAX_INSTALLER: u64 = 64 * 1024 * 1024;
-const DOWNLOAD_DIR: &str = "manul-update";
+/// Old (<= 0.1.8) staging folder under `%TEMP%`; only cleaned up now.
+const LEGACY_DOWNLOAD_DIR: &str = "manul-update";
 /// Arguments for the in-app upgrade. `/MANULUPDATE=1` makes the installer
 /// relaunch Manul when it finishes (`tools/installer/manul.iss`, `IsSelfUpdate`).
 pub const INSTALLER_ARGS: [&str; 6] = [
@@ -208,6 +237,9 @@ pub enum DownloadError {
     /// SHA256SUMS.txt has no usable entry for the installer.
     NoChecksum,
     Mismatch,
+    /// The checksum file has no valid signature from an embedded release key
+    /// (missing, malformed or not verifying). There is no unsigned fallback.
+    BadSignature,
 }
 
 impl DownloadError {
@@ -218,13 +250,61 @@ impl DownloadError {
                 "The update could not be downloaded. Check your connection and try again.".into()
             }
             Self::Cancelled => "The update was cancelled. Nothing was installed.".into(),
-            Self::Io => "The update could not be saved to the temporary folder. Nothing was installed.".into(),
+            Self::Io => "The update could not be saved to the update folder. Nothing was installed.".into(),
             Self::NoChecksum => format!(
                 "The update could not be verified (no checksum published for {installer}). Nothing was installed."
             ),
             Self::Mismatch => "The downloaded update did not match its published checksum and was deleted. Nothing was installed.".into(),
+            Self::BadSignature => "The update could not be verified (signature). Nothing was installed.".into(),
         }
     }
+}
+
+/// `manul-sig-v1 <base64 of 64 bytes>` plus an optional line ending, at most
+/// [`MAX_SIG`] bytes. Anything else is `None`.
+fn parse_signature(sig: &[u8]) -> Option<Signature> {
+    if sig.is_empty() || sig.len() as u64 > MAX_SIG {
+        return None;
+    }
+    let body = std::str::from_utf8(sig).ok()?.strip_prefix(SIG_PREFIX)?;
+    let body = body
+        .strip_suffix("\r\n")
+        .or_else(|| body.strip_suffix('\n'))
+        .unwrap_or(body);
+    let bytes: [u8; 64] = STANDARD.decode(body).ok()?.try_into().ok()?;
+    Some(Signature::from_bytes(&bytes))
+}
+
+fn parse_key(key: &str) -> Option<VerifyingKey> {
+    let bytes: [u8; 32] = STANDARD.decode(key).ok()?.try_into().ok()?;
+    VerifyingKey::from_bytes(&bytes).ok()
+}
+
+/// Check the detached signature of the exact `sums` bytes against `keys`
+/// (standard-base64 public keys; unusable or empty ones are skipped). Valid if
+/// any key verifies; with no usable key this always fails (fail closed).
+pub fn verify_sums_signature(sums: &[u8], sig: &[u8], keys: &[&str]) -> Result<(), DownloadError> {
+    let signature = parse_signature(sig).ok_or(DownloadError::BadSignature)?;
+    let mut message = Vec::with_capacity(SIG_DOMAIN.len() + sums.len());
+    message.extend_from_slice(SIG_DOMAIN);
+    message.extend_from_slice(sums);
+    let valid = keys
+        .iter()
+        .filter_map(|key| parse_key(key))
+        .any(|key| key.verify_strict(&message, &signature).is_ok());
+    valid.then_some(()).ok_or(DownloadError::BadSignature)
+}
+
+/// Verify first, then hand the authenticated bytes to `parse`. `parse` never
+/// runs on unauthenticated text.
+pub fn authenticate_sums<T>(
+    sums: &[u8],
+    sig: &[u8],
+    keys: &[&str],
+    parse: impl FnOnce(&[u8]) -> T,
+) -> Result<T, DownloadError> {
+    verify_sums_signature(sums, sig, keys)?;
+    Ok(parse(sums))
 }
 
 /// Copy `reader` to `writer` while hashing, stopping at `cap` bytes or when
@@ -263,20 +343,35 @@ pub fn copy_hashed(
     Ok(hasher.finalize().into())
 }
 
-/// Download the installer for `version` into `dir` and verify it. `fetch_sums`
-/// returns SHA256SUMS.txt; `open_installer` returns the installer body and its
-/// length when known. The checksum is required before the installer is
-/// fetched. On any failure nothing is left in `dir` for this version.
+/// A downloaded installer that passed every check, and the SHA-256 it was
+/// verified against (re-checked right before it runs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Staged {
+    pub path: PathBuf,
+    pub sha256: [u8; 32],
+}
+
+/// Download the installer for `version` into `dir` and verify it.
+/// `fetch_sums` returns `SHA256SUMS.txt` and its detached signature (bytes);
+/// `open_installer` returns the installer body and its length when known.
+/// The signature is checked against `keys` before the checksum text is parsed,
+/// and the checksum is required before the installer is fetched. On any
+/// failure nothing is left in `dir` for this version.
 pub fn download_verified<R: Read>(
     version: Version,
     dir: &Path,
     cancel: &AtomicBool,
-    fetch_sums: impl FnOnce() -> Result<String, DownloadError>,
+    keys: &[&str],
+    fetch_sums: impl FnOnce() -> Result<(Vec<u8>, Vec<u8>), DownloadError>,
     open_installer: impl FnOnce() -> Result<(R, Option<u64>), DownloadError>,
     mut progress: impl FnMut(u64, Option<u64>),
-) -> Result<PathBuf, DownloadError> {
+) -> Result<Staged, DownloadError> {
     let name = installer_name(version);
-    let expected = expected_hash(&fetch_sums()?, &name).map_err(|_| DownloadError::NoChecksum)?;
+    let (sums, sig) = fetch_sums()?;
+    let expected = authenticate_sums(&sums, &sig, keys, |sums| {
+        let text = std::str::from_utf8(sums).map_err(|_| DownloadError::NoChecksum)?;
+        expected_hash(text, &name).map_err(|_| DownloadError::NoChecksum)
+    })??;
     if cancel.load(Ordering::Relaxed) {
         return Err(DownloadError::Cancelled);
     }
@@ -307,7 +402,10 @@ pub fn download_verified<R: Read>(
         let _ = fs::remove_file(&part);
         return Err(error);
     }
-    Ok(path)
+    Ok(Staged {
+        path,
+        sha256: expected,
+    })
 }
 
 fn download_agent() -> ureq::Agent {
@@ -326,18 +424,33 @@ pub fn download_installer(
     version: Version,
     cancel: &AtomicBool,
     progress: impl FnMut(u64, Option<u64>),
-) -> Result<PathBuf, DownloadError> {
+) -> Result<Staged, DownloadError> {
     let agent = download_agent();
+    let dir = staging_dir().ok_or(DownloadError::Io)?;
+    prepare_staging_dir(&dir).map_err(|_| DownloadError::Io)?;
     let fetch_sums = || {
-        agent
+        let sums = agent
             .get(asset_url(version, SUMS_NAME))
             .call()
             .map_err(|_| DownloadError::Network)?
             .body_mut()
             .with_config()
             .limit(MAX_SUMS)
-            .read_to_string()
-            .map_err(|_| DownloadError::NoChecksum)
+            .read_to_vec()
+            .map_err(|_| DownloadError::NoChecksum)?;
+        // A missing, oversize or unreadable signature is a rejection; only a
+        // transport failure is reported as a network problem.
+        let sig = match agent.get(asset_url(version, SIG_NAME)).call() {
+            Ok(mut response) => response
+                .body_mut()
+                .with_config()
+                .limit(MAX_SIG)
+                .read_to_vec()
+                .map_err(|_| DownloadError::BadSignature)?,
+            Err(ureq::Error::StatusCode(_)) => return Err(DownloadError::BadSignature),
+            Err(_) => return Err(DownloadError::Network),
+        };
+        Ok((sums, sig))
     };
     let open_installer = || {
         let response = agent
@@ -350,46 +463,232 @@ pub fn download_installer(
     };
     download_verified(
         version,
-        &download_dir(),
+        &dir,
         cancel,
+        &update_keys::embedded(),
         fetch_sums,
         open_installer,
         progress,
     )
 }
 
-pub fn download_dir() -> PathBuf {
-    std::env::temp_dir().join(DOWNLOAD_DIR)
+// ---- v0.1.9 H1: private staging folder ----
+
+/// `%LOCALAPPDATA%\Manul\updates`, next to the profile. `None` when
+/// `LOCALAPPDATA` is not an absolute path.
+pub fn staging_dir() -> Option<PathBuf> {
+    let base = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    base.is_absolute()
+        .then(|| base.join("Manul").join("updates"))
 }
 
-/// Remove leftovers: `.part` files and the installer of a finished update.
-/// A file still in use (the installer that just relaunched Manul) stays.
-pub fn clean_download_dir() {
-    let Ok(entries) = fs::read_dir(download_dir()) else {
+/// Protected DACL with one inheritable full-control entry for `sid`.
+fn staging_sddl(sid: &str) -> String {
+    format!("D:PAI(A;OICI;FA;;;{sid})")
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn sid_to_string(sid: PSID) -> io::Result<String> {
+    unsafe {
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW(sid, &mut text)?;
+        let result = text.to_string().map_err(io::Error::other);
+        let _ = LocalFree(Some(HLOCAL(text.0.cast())));
+        result
+    }
+}
+
+fn current_user_sid() -> io::Result<String> {
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
+        let mut len = 0u32;
+        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+        // u64 backing keeps the TOKEN_USER view aligned.
+        let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
+        let read = GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buf.as_mut_ptr().cast::<c_void>()),
+            len,
+            &mut len,
+        );
+        let _ = CloseHandle(token);
+        read?;
+        let user = &*(buf.as_ptr().cast::<TOKEN_USER>());
+        sid_to_string(user.User.Sid)
+    }
+}
+
+/// The owner of `path` as a SID string.
+fn owner_sid(path: &Path) -> io::Result<String> {
+    let path = wide(&path.to_string_lossy());
+    unsafe {
+        let mut owner = PSID::default();
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        let status = GetNamedSecurityInfoW(
+            PCWSTR(path.as_ptr()),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            &mut descriptor,
+        );
+        if status.is_err() {
+            return Err(io::Error::from_raw_os_error(status.0 as i32));
+        }
+        let text = sid_to_string(owner);
+        let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+        text
+    }
+}
+
+fn is_reparse_point(path: &Path) -> io::Result<bool> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    Ok(fs::symlink_metadata(path)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+}
+
+/// Create `dir` with an owner-only, protected, inheritable DACL, or accept an
+/// existing one that is a real directory owned by `user_sid`. A reparse point
+/// (junction, symlink) or a foreign owner is refused, never followed.
+fn prepare_dir(dir: &Path, user_sid: &str) -> io::Result<()> {
+    if let Some(parent) = dir.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let sddl = wide(&staging_sddl(user_sid));
+    let name = wide(&dir.to_string_lossy());
+    let created = unsafe {
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(sddl.as_ptr()),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            None,
+        )?;
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: false.into(),
+        };
+        let created = CreateDirectoryW(PCWSTR(name.as_ptr()), Some(&attributes));
+        let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+        created
+    };
+    match created {
+        Ok(()) => return Ok(()),
+        Err(error) if error.code() == ERROR_ALREADY_EXISTS.to_hresult() => {}
+        Err(error) => return Err(error.into()),
+    }
+    if is_reparse_point(dir)? || !fs::symlink_metadata(dir)?.is_dir() {
+        return Err(io::Error::other("update folder is a link or not a folder"));
+    }
+    if owner_sid(dir)? != user_sid {
+        return Err(io::Error::other("update folder is owned by someone else"));
+    }
+    Ok(())
+}
+
+/// [`prepare_dir`] for the current user.
+pub fn prepare_staging_dir(dir: &Path) -> io::Result<()> {
+    prepare_dir(dir, &current_user_sid()?)
+}
+
+/// Delete the files of a leftover staging folder (never through a link) and
+/// then the folder itself.
+fn clean_dir(dir: &Path) {
+    if !is_reparse_point(dir).is_ok_and(|link| !link) {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let _ = fs::remove_file(entry.path());
     }
-    let _ = fs::remove_dir(download_dir());
+    let _ = fs::remove_dir(dir);
 }
 
-static PENDING_INSTALLER: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// Remove leftovers: `.part` files and the installer of a finished update, in
+/// the staging folder and (once, v0.1.9) in the old `%TEMP%\manul-update`.
+/// A file still in use (the installer that just relaunched Manul) stays.
+pub fn clean_download_dir() {
+    if let Some(dir) = staging_dir() {
+        clean_dir(&dir);
+    }
+    clean_dir(&std::env::temp_dir().join(LEGACY_DOWNLOAD_DIR));
+}
+
+/// A verified installer waiting for exit, with the digest it must still match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingInstaller {
+    pub path: PathBuf,
+    pub sha256: [u8; 32],
+}
+
+static PENDING_INSTALLER: Mutex<Option<PendingInstaller>> = Mutex::new(None);
 
 /// Run this verified installer once Manul has saved and closed everything.
-pub fn set_pending_installer(path: PathBuf) {
-    *PENDING_INSTALLER.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+pub fn set_pending_installer(staged: Staged) {
+    *PENDING_INSTALLER.lock().unwrap_or_else(|e| e.into_inner()) = Some(PendingInstaller {
+        path: staged.path,
+        sha256: staged.sha256,
+    });
 }
 
-pub fn take_pending_installer() -> Option<PathBuf> {
+pub fn take_pending_installer() -> Option<PendingInstaller> {
     PENDING_INSTALLER
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take()
 }
 
-/// Start the installer detached; Manul exits right after.
-pub fn spawn_installer(path: &Path) -> io::Result<()> {
+/// Re-hash `path` under a read-sharing handle (writers, renames and deletes
+/// are denied while it is open), compare with `expected`, and run `run` while
+/// the handle is still held. A mismatch deletes the file and runs nothing.
+fn rehash_then(
+    path: &Path,
+    expected: &[u8; 32],
+    run: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x1;
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)?;
+    let actual = copy_hashed(
+        &mut file,
+        io::sink(),
+        MAX_INSTALLER,
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .map_err(|_| io::Error::other("the update could not be read back"))?;
+    if actual != *expected {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(io::Error::other(
+            "The update changed on disk and was not run.",
+        ));
+    }
+    let result = run(path);
+    drop(file);
+    result
+}
+
+/// Start the installer detached after re-checking it against the verified
+/// digest; Manul exits right after.
+pub fn spawn_installer(pending: &PendingInstaller) -> io::Result<()> {
+    rehash_then(&pending.path, &pending.sha256, spawn_detached)
+}
+
+fn spawn_detached(path: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -693,35 +992,363 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
         names
     }
 
+    // ---- v0.1.9 H1: signatures ----
+
+    use ed25519_dalek::{Signer, SigningKey};
+
+    /// A throwaway keypair: the signing key and its base64 public key.
+    fn keypair(seed: u8) -> (SigningKey, String) {
+        let key = SigningKey::from_bytes(&[seed; 32]);
+        let public = STANDARD.encode(key.verifying_key().to_bytes());
+        (key, public)
+    }
+
+    fn raw_sig(key: &SigningKey, message: &[u8]) -> [u8; 64] {
+        key.sign(message).to_bytes()
+    }
+
+    fn sig_file(raw: &[u8]) -> Vec<u8> {
+        format!("{SIG_PREFIX}{}\n", STANDARD.encode(raw)).into_bytes()
+    }
+
+    /// The release signature of `sums`, as `release_sign sign` writes it.
+    fn sign(key: &SigningKey, sums: &[u8]) -> Vec<u8> {
+        let mut message = SIG_DOMAIN.to_vec();
+        message.extend_from_slice(sums);
+        sig_file(&raw_sig(key, &message))
+    }
+
+    fn sums_for(name: &str, body: &[u8]) -> String {
+        format!("{} *{name}\n", sha(body))
+    }
+
+    type SumsAndSig = Result<(Vec<u8>, Vec<u8>), DownloadError>;
+
+    fn fetch(
+        sums: &str,
+        key: &SigningKey,
+    ) -> impl FnOnce() -> Result<(Vec<u8>, Vec<u8>), DownloadError> {
+        let sums = sums.as_bytes().to_vec();
+        let sig = sign(key, &sums);
+        move || Ok((sums, sig))
+    }
+
     #[test]
-    fn verified_download_lands_under_its_final_name() {
-        let dir = temp_dir("ok");
-        let body = b"installer bytes".to_vec();
-        let sums = format!("{} *ManulSetup-0.1.6.exe\n", sha(&body));
-        let path = download_verified(
+    fn a_valid_signature_is_accepted() {
+        let (key, public) = keypair(1);
+        let sums = SUMS_V015.as_bytes();
+        assert_eq!(
+            verify_sums_signature(sums, &sign(&key, sums), &[&public]),
+            Ok(())
+        );
+        // Line ending variants of the one-line file.
+        let line = sign(&key, sums);
+        let bare = &line[..line.len() - 1];
+        assert_eq!(verify_sums_signature(sums, bare, &[&public]), Ok(()));
+        let crlf = [bare, b"\r\n"].concat();
+        assert_eq!(verify_sums_signature(sums, &crlf, &[&public]), Ok(()));
+    }
+
+    #[test]
+    fn a_flipped_signature_byte_is_rejected() {
+        let (key, public) = keypair(1);
+        let sums = SUMS_V015.as_bytes();
+        let mut message = SIG_DOMAIN.to_vec();
+        message.extend_from_slice(sums);
+        for index in [0, 31, 32, 63] {
+            let mut raw = raw_sig(&key, &message);
+            raw[index] ^= 1;
+            assert_eq!(
+                verify_sums_signature(sums, &sig_file(&raw), &[&public]),
+                Err(DownloadError::BadSignature),
+                "byte {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_flipped_sums_byte_is_rejected() {
+        let (key, public) = keypair(1);
+        let sums = SUMS_V015.as_bytes().to_vec();
+        let sig = sign(&key, &sums);
+        for index in [0, 10, sums.len() - 1] {
+            let mut tampered = sums.clone();
+            tampered[index] ^= 1;
+            assert_eq!(
+                verify_sums_signature(&tampered, &sig, &[&public]),
+                Err(DownloadError::BadSignature),
+                "byte {index}"
+            );
+        }
+        let longer = [&sums[..], b"\n"].concat();
+        assert_eq!(
+            verify_sums_signature(&longer, &sig, &[&public]),
+            Err(DownloadError::BadSignature)
+        );
+    }
+
+    #[test]
+    fn the_wrong_key_or_no_key_is_rejected() {
+        let (key, _) = keypair(1);
+        let (_, other) = keypair(2);
+        let sums = SUMS_V015.as_bytes();
+        let sig = sign(&key, sums);
+        assert_eq!(
+            verify_sums_signature(sums, &sig, &[&other]),
+            Err(DownloadError::BadSignature)
+        );
+        // Unconfigured (empty) or unusable keys never verify anything.
+        for keys in [vec![], vec![""], vec!["", ""], vec!["not base64!", "AAAA"]] {
+            assert_eq!(
+                verify_sums_signature(sums, &sig, &keys),
+                Err(DownloadError::BadSignature),
+                "{keys:?}"
+            );
+        }
+        // The shipped build has no real keys until the lead pastes them in.
+        for key in update_keys::embedded() {
+            assert_eq!(STANDARD.decode(key).map(|k| k.len()).ok(), Some(32));
+        }
+    }
+
+    #[test]
+    fn malformed_signature_files_are_rejected() {
+        let (key, public) = keypair(1);
+        let sums = SUMS_V015.as_bytes();
+        let good = sign(&key, sums);
+        let b64 = std::str::from_utf8(&good).unwrap()[SIG_PREFIX.len()..].trim_end();
+        let mut message = SIG_DOMAIN.to_vec();
+        message.extend_from_slice(sums);
+        let raw = raw_sig(&key, &message);
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            ("missing", Vec::new()),
+            ("oversize", [&good[..], &[b' '; 300][..]].concat()),
+            (
+                "oversize payload",
+                format!("{SIG_PREFIX}{}\n", "A".repeat(300)).into_bytes(),
+            ),
+            (
+                "bad base64",
+                format!("{SIG_PREFIX}!!!{}\n", &b64[3..]).into_bytes(),
+            ),
+            ("wrong prefix", format!("manul-sig-v2 {b64}\n").into_bytes()),
+            ("no prefix", format!("{b64}\n").into_bytes()),
+            ("no space", format!("manul-sig-v1{b64}\n").into_bytes()),
+            ("short signature", sig_file(&raw[..63])),
+            ("long signature", sig_file(&[&raw[..], &[0u8][..]].concat())),
+            ("not utf-8", vec![0xff; 20]),
+            ("two lines", [&good[..], &good[..]].concat()),
+            ("leading space", [&b" "[..], &good[..]].concat()),
+        ];
+        for (what, sig) in cases {
+            assert_eq!(
+                verify_sums_signature(sums, &sig, &[&public]),
+                Err(DownloadError::BadSignature),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn current_only_and_next_only_keys_both_verify() {
+        let (current_key, current) = keypair(1);
+        let (next_key, next) = keypair(2);
+        let (_, stranger) = keypair(3);
+        let sums = SUMS_V015.as_bytes();
+        // Signed with CURRENT, only CURRENT configured (NEXT unset) and vice versa.
+        assert_eq!(
+            verify_sums_signature(sums, &sign(&current_key, sums), &[&current, ""]),
+            Ok(())
+        );
+        assert_eq!(
+            verify_sums_signature(sums, &sign(&next_key, sums), &["", &next]),
+            Ok(())
+        );
+        // Both configured: a signature from either verifies, a third key does not.
+        let both = [current.as_str(), next.as_str()];
+        assert_eq!(
+            verify_sums_signature(sums, &sign(&current_key, sums), &both),
+            Ok(())
+        );
+        assert_eq!(
+            verify_sums_signature(sums, &sign(&next_key, sums), &both),
+            Ok(())
+        );
+        let outsider = SigningKey::from_bytes(&[3; 32]);
+        assert_eq!(
+            verify_sums_signature(sums, &sign(&outsider, sums), &both),
+            Err(DownloadError::BadSignature)
+        );
+        assert_eq!(
+            verify_sums_signature(sums, &sign(&outsider, sums), &[&stranger]),
+            Ok(())
+        );
+        // Only the other key is configured: the signature does not carry over.
+        assert_eq!(
+            verify_sums_signature(sums, &sign(&current_key, sums), &["", &next]),
+            Err(DownloadError::BadSignature)
+        );
+    }
+
+    #[test]
+    fn the_domain_prefix_is_required() {
+        let (key, public) = keypair(1);
+        let sums = SUMS_V015.as_bytes();
+        // A signature over the bare sums (no domain prefix) must not verify.
+        let bare = sig_file(&raw_sig(&key, sums));
+        assert_eq!(
+            verify_sums_signature(sums, &bare, &[&public]),
+            Err(DownloadError::BadSignature)
+        );
+        let mut other_domain = b"manul-release-sums-v2\n".to_vec();
+        other_domain.extend_from_slice(sums);
+        assert_eq!(
+            verify_sums_signature(sums, &sig_file(&raw_sig(&key, &other_domain)), &[&public]),
+            Err(DownloadError::BadSignature)
+        );
+        assert_eq!(
+            verify_sums_signature(sums, &sign(&key, sums), &[&public]),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn sums_are_never_parsed_before_verification() {
+        let (key, public) = keypair(1);
+        let (_, other) = keypair(2);
+        let sums = SUMS_V015.as_bytes();
+        let sig = sign(&key, sums);
+        let parsed = Cell::new(0);
+        let spy = |bytes: &[u8]| {
+            parsed.set(parsed.get() + 1);
+            bytes.len()
+        };
+        for (sums, sig, keys) in [
+            (sums, &sig[..], vec![other.as_str()]),
+            (sums, &b""[..], vec![public.as_str()]),
+            (&b"tampered"[..], &sig[..], vec![public.as_str()]),
+            (sums, &sig[..], vec![]),
+        ] {
+            assert_eq!(
+                authenticate_sums(sums, sig, &keys, spy),
+                Err(DownloadError::BadSignature)
+            );
+        }
+        assert_eq!(parsed.get(), 0, "unauthenticated text was parsed");
+        assert_eq!(
+            authenticate_sums(sums, &sig, &[&public], spy),
+            Ok(sums.len())
+        );
+        assert_eq!(parsed.get(), 1);
+    }
+
+    #[test]
+    fn a_bad_signature_means_no_installer_request() {
+        let (key, public) = keypair(1);
+        let (other_key, _) = keypair(2);
+        let dir = temp_dir("badsig");
+        let body = b"installer bytes";
+        let sums = sums_for("ManulSetup-0.1.6.exe", body);
+        let good_sig = sign(&key, sums.as_bytes());
+        let forged = sign(&other_key, sums.as_bytes());
+        // Valid checksum text, but signed with the wrong key, missing, or
+        // reported missing by the network side.
+        let cases: [SumsAndSig; 4] = [
+            Ok((sums.as_bytes().to_vec(), forged)),
+            Ok((sums.as_bytes().to_vec(), Vec::new())),
+            Err(DownloadError::BadSignature),
+            Ok((format!("{sums}x").into_bytes(), good_sig)),
+        ];
+        for sums_and_sig in cases {
+            let opened = Cell::new(false);
+            let result = download_verified(
+                (0, 1, 6),
+                &dir,
+                &AtomicBool::new(false),
+                &[&public],
+                || sums_and_sig,
+                || {
+                    opened.set(true);
+                    Ok((&body[..], None))
+                },
+                |_, _| {},
+            );
+            assert_eq!(result, Err(DownloadError::BadSignature));
+            assert!(!opened.get(), "installer fetched without a valid signature");
+        }
+        assert!(files_in(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_signed_but_unusable_sums_file_is_no_checksum() {
+        let (key, public) = keypair(1);
+        let dir = temp_dir("signed-nosum");
+        for text in [
+            sums_for("ManulSetup-0.1.5.exe", b"x"),
+            "not a sums file".to_owned(),
+        ] {
+            let result = download_verified(
+                (0, 1, 6),
+                &dir,
+                &AtomicBool::new(false),
+                &[&public],
+                fetch(&text, &key),
+                || Ok((&b"x"[..], None)),
+                |_, _| {},
+            );
+            assert_eq!(result, Err(DownloadError::NoChecksum));
+        }
+        let non_utf8 = vec![0xff, 0xfe, 0x00];
+        let sig = sign(&key, &non_utf8);
+        let result = download_verified(
             (0, 1, 6),
             &dir,
             &AtomicBool::new(false),
-            || Ok(sums),
+            &[&public],
+            || Ok((non_utf8, sig)),
+            || Ok((&b"x"[..], None)),
+            |_, _| {},
+        );
+        assert_eq!(result, Err(DownloadError::NoChecksum));
+        assert!(files_in(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verified_download_lands_under_its_final_name() {
+        let (key, public) = keypair(1);
+        let dir = temp_dir("ok");
+        let body = b"installer bytes".to_vec();
+        let sums = sums_for("ManulSetup-0.1.6.exe", &body);
+        let staged = download_verified(
+            (0, 1, 6),
+            &dir,
+            &AtomicBool::new(false),
+            &[&public],
+            fetch(&sums, &key),
             || Ok((&body[..], Some(body.len() as u64))),
             |_, _| {},
         )
         .unwrap();
-        assert_eq!(path, dir.join("ManulSetup-0.1.6.exe"));
-        assert_eq!(fs::read(&path).unwrap(), body);
+        assert_eq!(staged.path, dir.join("ManulSetup-0.1.6.exe"));
+        assert_eq!(hex(staged.sha256), sha(&body));
+        assert_eq!(fs::read(&staged.path).unwrap(), body);
         assert_eq!(files_in(&dir), ["ManulSetup-0.1.6.exe"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn mismatch_deletes_the_download() {
+        let (key, public) = keypair(1);
         let dir = temp_dir("mismatch");
-        let sums = format!("{} *ManulSetup-0.1.6.exe\n", sha(b"the real installer"));
+        let sums = sums_for("ManulSetup-0.1.6.exe", b"the real installer");
         let result = download_verified(
             (0, 1, 6),
             &dir,
             &AtomicBool::new(false),
-            || Ok(sums),
+            &[&public],
+            fetch(&sums, &key),
             || Ok((&b"tampered"[..], None)),
             |_, _| {},
         );
@@ -732,6 +1359,7 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
 
     #[test]
     fn no_checksum_means_no_installer_request() {
+        let (key, public) = keypair(1);
         let dir = temp_dir("nosum");
         for sums in [
             Ok(format!("{HASH_A} *ManulSetup-0.1.5.exe\n")),
@@ -742,12 +1370,17 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
                 Err(error) => *error,
                 Ok(_) => DownloadError::NoChecksum,
             };
+            let fetched = match sums {
+                Ok(text) => Ok((text.as_bytes().to_vec(), sign(&key, text.as_bytes()))),
+                Err(error) => Err(error),
+            };
             let opened = Cell::new(false);
             let result = download_verified(
                 (0, 1, 6),
                 &dir,
                 &AtomicBool::new(false),
-                || sums,
+                &[&public],
+                || fetched,
                 || {
                     opened.set(true);
                     Ok((&b"x"[..], None))
@@ -763,13 +1396,15 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
 
     #[test]
     fn oversized_or_cancelled_downloads_leave_nothing() {
+        let (key, public) = keypair(1);
         let dir = temp_dir("big");
         let sums = format!("{HASH_A} *ManulSetup-0.1.6.exe\n");
         let big = download_verified(
             (0, 1, 6),
             &dir,
             &AtomicBool::new(false),
-            || Ok(sums.clone()),
+            &[&public],
+            fetch(&sums, &key),
             || Ok((&b""[..], Some(MAX_INSTALLER + 1))),
             |_, _| {},
         );
@@ -780,7 +1415,8 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
             (0, 1, 6),
             &dir,
             &cancel,
-            || Ok(sums),
+            &[&public],
+            fetch(&sums, &key),
             || Ok((Chunked(&data, 0), None)),
             |received, _| {
                 if received > 50_000 {
@@ -790,6 +1426,204 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
         );
         assert_eq!(cancelled, Err(DownloadError::Cancelled));
         assert!(files_in(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- v0.1.9 H1: staging folder ----
+
+    /// The DACL of `path` as an SDDL string, read back from the file system.
+    fn dacl_sddl(path: &Path) -> String {
+        use windows::Win32::Security::{
+            Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW,
+            DACL_SECURITY_INFORMATION,
+        };
+        let name = wide(&path.to_string_lossy());
+        unsafe {
+            let mut descriptor = PSECURITY_DESCRIPTOR::default();
+            let status = GetNamedSecurityInfoW(
+                PCWSTR(name.as_ptr()),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                None,
+                None,
+                &mut descriptor,
+            );
+            assert!(status.is_ok(), "{status:?}");
+            let mut text = PWSTR::null();
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor,
+                SDDL_REVISION_1,
+                DACL_SECURITY_INFORMATION,
+                &mut text,
+                None,
+            )
+            .unwrap();
+            let sddl = text.to_string().unwrap();
+            let _ = LocalFree(Some(HLOCAL(text.0.cast())));
+            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+            sddl
+        }
+    }
+
+    #[test]
+    fn staging_dir_is_under_local_app_data() {
+        if let Some(dir) = staging_dir() {
+            assert!(dir.ends_with(Path::new("Manul").join("updates")));
+            assert!(dir.is_absolute());
+        }
+        assert_eq!(staging_sddl("S-1-5-21-1"), "D:PAI(A;OICI;FA;;;S-1-5-21-1)");
+    }
+
+    #[test]
+    fn staging_dir_is_created_with_an_owner_only_protected_dacl() {
+        let root = temp_dir("stage-acl");
+        let dir = root.join("Manul").join("updates");
+        prepare_staging_dir(&dir).unwrap();
+        let sid = current_user_sid().unwrap();
+        assert!(dir.is_dir());
+        assert_eq!(owner_sid(&dir).unwrap(), sid);
+        let sddl = dacl_sddl(&dir);
+        // Protected (no inherited entries), one inheritable full-control ACE
+        // for the current user and nobody else.
+        assert!(sddl.starts_with("D:P"), "{sddl}");
+        assert_eq!(sddl.matches('(').count(), 1, "{sddl}");
+        assert!(sddl.contains(";OICI;FA;;;"), "{sddl}");
+        assert!(sddl.ends_with(&format!("{sid})")), "{sddl}");
+        // A file created inside inherits exactly that and is usable.
+        fs::write(dir.join("probe"), b"x").unwrap();
+        let inherited = dacl_sddl(&dir.join("probe"));
+        assert_eq!(inherited.matches('(').count(), 1, "{inherited}");
+        assert!(inherited.contains(&sid), "{inherited}");
+        // Preparing an existing folder of ours again is fine.
+        prepare_staging_dir(&dir).unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn staging_refuses_a_reparse_point() {
+        let root = temp_dir("stage-link");
+        let target = root.join("target");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("keep.txt"), b"x").unwrap();
+        let link = root.join("updates");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "mklink failed");
+        assert!(is_reparse_point(&link).unwrap());
+        assert!(prepare_staging_dir(&link).is_err());
+        // Cleaning never reaches through the link either.
+        clean_dir(&link);
+        assert!(target.join("keep.txt").exists());
+        let _ = fs::remove_dir(&link);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn staging_refuses_a_foreign_owner_and_a_plain_file() {
+        let root = temp_dir("stage-owner");
+        let dir = root.join("updates");
+        let sid = current_user_sid().unwrap();
+        prepare_dir(&dir, &sid).unwrap();
+        // The same folder seen from a different user's point of view.
+        assert!(prepare_dir(&dir, "S-1-5-18").is_err());
+        let file = root.join("file");
+        fs::write(&file, b"x").unwrap();
+        assert!(prepare_dir(&file, &sid).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cleanup_removes_part_files_and_the_old_temp_leftovers() {
+        let root = temp_dir("clean");
+        for name in ["new", "legacy"] {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("ManulSetup-0.1.8.exe.part"), b"x").unwrap();
+            fs::write(dir.join("ManulSetup-0.1.8.exe"), b"x").unwrap();
+            clean_dir(&dir);
+            assert!(!dir.exists(), "{name}");
+        }
+        // Missing folders are a no-op.
+        clean_dir(&root.join("never-existed"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // ---- v0.1.9 H1: re-hash before spawn ----
+
+    #[test]
+    fn a_changed_installer_is_deleted_and_not_run() {
+        let dir = temp_dir("rehash-bad");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ManulSetup-0.1.6.exe");
+        fs::write(&path, b"verified bytes").unwrap();
+        let expected: [u8; 32] = Sha256::digest(b"verified bytes").into();
+        // Swapped after verification.
+        fs::write(&path, b"swapped bytes!").unwrap();
+        let ran = Cell::new(false);
+        let error = rehash_then(&path, &expected, |_| {
+            ran.set(true);
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(!ran.get(), "a changed installer was run");
+        assert!(!path.exists(), "a changed installer was kept");
+        assert_eq!(
+            error.to_string(),
+            "The update changed on disk and was not run."
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_matching_installer_runs_while_it_is_locked_against_writers() {
+        let dir = temp_dir("rehash-ok");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ManulSetup-0.1.6.exe");
+        fs::write(&path, b"verified bytes").unwrap();
+        let expected: [u8; 32] = Sha256::digest(b"verified bytes").into();
+        let ran = Cell::new(false);
+        rehash_then(&path, &expected, |run_path| {
+            ran.set(true);
+            assert_eq!(run_path, path);
+            // Writers, renames and deletes are refused while the handle is held.
+            assert!(fs::OpenOptions::new().write(true).open(run_path).is_err());
+            assert!(fs::remove_file(run_path).is_err());
+            assert!(fs::rename(run_path, dir.join("moved.exe")).is_err());
+            Ok(())
+        })
+        .unwrap();
+        assert!(ran.get());
+        assert_eq!(fs::read(&path).unwrap(), b"verified bytes");
+        // The lock is gone afterwards.
+        fs::write(&path, b"free again").unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_still_loads_an_image_held_under_the_read_share_handle() {
+        // The hand-test question from the spec, answered on this machine with
+        // a harmless system tool copied next to the staged installer.
+        let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap();
+        let source = system.join("System32").join("whoami.exe");
+        let dir = temp_dir("rehash-image");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ManulSetup-0.1.6.exe");
+        fs::copy(source, &path).unwrap();
+        let expected: [u8; 32] = Sha256::digest(fs::read(&path).unwrap()).into();
+        let status = Cell::new(None);
+        rehash_then(&path, &expected, |run_path| {
+            let output = std::process::Command::new(run_path).output()?;
+            status.set(Some(output.status.success()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(status.get(), Some(true));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -803,6 +1637,7 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
             DownloadError::Network,
             DownloadError::NoChecksum,
             DownloadError::Mismatch,
+            DownloadError::BadSignature,
         ]
         .map(|error| error.message("ManulSetup-0.1.6.exe"));
         assert!(messages[1].contains("ManulSetup-0.1.6.exe"));
