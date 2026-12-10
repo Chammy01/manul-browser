@@ -535,8 +535,19 @@ impl Browser {
                         self.store.clear_history(since)?;
                         // v0.1.10: the address bar's remembered searches go with it.
                         self.store.clear_recent_searches(since)?;
+                        // Recently closed tabs hold URLs but no timestamps:
+                        // clear them all (privacy-conservative), in the
+                        // store and in every window's in-memory list.
+                        self.store.clear_closed_tabs()?;
+                        self.persist.forget_closed_tabs();
+                        self.broadcast(|| Action::ClosedTabsCleared);
+                        // Per-site Shields tracker stats go with history;
+                        // the aggregate blocked counters stay. Honours
+                        // `since` at the rows' whole-day granularity.
+                        self.store.clear_blocked_domains(since)?;
                         self.favicons_history_cleared(since)?;
                         self.notify_pages(window, PageData::History)?;
+                        self.broadcast_pages(PageData::Dashboard);
                     }
                     if options.downloads {
                         self.store.clear_downloads(since)?;

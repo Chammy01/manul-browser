@@ -157,11 +157,21 @@ impl SessionStore {
 
     /// Fold the write-ahead log into the database and truncate it, so rows
     /// deleted by a "clear" do not linger in the `-wal` file. Best effort:
-    /// the delete itself already succeeded.
+    /// the delete itself already succeeded, so a busy checkpoint (column 0
+    /// of the result row) is logged, never propagated as a failure.
     pub(crate) fn checkpoint(&self) {
-        let _ = self
+        match self
             .conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            }) {
+            Ok(0) => {}
+            Ok(busy) => eprintln!(
+                "Manul storage: WAL checkpoint still busy ({busy} frames); \
+                 deleted rows may linger in the -wal file until the next checkpoint"
+            ),
+            Err(error) => eprintln!("Manul storage: WAL checkpoint failed: {error}"),
+        }
     }
 
     /// In-memory store, for tests.
@@ -390,6 +400,17 @@ impl SessionStore {
         };
         tx.commit()?;
         Ok(tab)
+    }
+
+    /// Clear every recently closed tab (they hold URLs). The rows carry no
+    /// timestamp, so `since` cannot be honoured here: privacy-conservative
+    /// callers clear all of them whenever history is cleared.
+    pub fn clear_closed_tabs(&self) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM closed_tabs", [])?;
+        tx.commit()?;
+        self.checkpoint();
+        Ok(())
     }
 }
 

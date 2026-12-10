@@ -73,6 +73,16 @@ fn closed_tabs_retain_the_latest_25() -> Result<()> {
 }
 
 #[test]
+fn clear_closed_tabs_empties_the_recently_closed_list() -> Result<()> {
+    let store = SessionStore::open_in_memory()?;
+    store.push_closed_tab(&tab(1))?;
+    store.push_closed_tab(&tab(2))?;
+    store.clear_closed_tabs()?;
+    assert_eq!(store.pop_closed_tab()?, None);
+    Ok(())
+}
+
+#[test]
 fn file_database_persists_across_reopening() -> Result<()> {
     let directory = tempfile::tempdir().expect("create database directory");
     let path = directory.path().join("manul.db");
