@@ -15,6 +15,9 @@ $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFile
   Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 6 not found (winget install JRSoftware.InnoSetup).' }
 if (-not (Test-Path $Exe)) { throw "manul.exe not found: $Exe" }
+# v0.1.9 L6: refuse to package a binary built without Control Flow Guard.
+& pwsh -NoProfile -File "$PSScriptRoot\..\check-cfg.ps1" -Exe $Exe
+if ($LASTEXITCODE -ne 0) { throw "Control Flow Guard check failed for $Exe (see .cargo/config.toml)" }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
 & $iscc "/DAppVersion=$Version" "/DExePath=$((Resolve-Path $Exe).Path)" "/DOutDir=$OutDir" "$PSScriptRoot\manul.iss"

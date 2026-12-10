@@ -1,0 +1,6 @@
+# v0.1.9 L6: Control Flow Guard for the Windows release binary (checked by
+# tools/check-cfg.ps1, which build.ps1 runs). An RUSTFLAGS environment variable
+# overrides this file, so build.ps1 verifies the result instead of trusting it.
+# rustc instruments the code; the linker flag emits the guard function table.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "control-flow-guard", "-C", "link-arg=/GUARD:CF"]

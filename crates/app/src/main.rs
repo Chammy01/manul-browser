@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod browser;
+mod hardening;
 mod icon;
 mod install_mode;
 mod instance;
@@ -202,6 +203,10 @@ thread_local! {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // First statement: before any other DLL can be loaded by bare name.
+    if let Err(error) = hardening::restrict_dll_search() {
+        eprintln!("Manul: could not restrict the DLL search path: {error}");
+    }
     BENCH_LOW_MEMORY.get_or_init(|| std::env::var("MANUL_BENCH_LOW_MEMORY").as_deref() != Ok("0"));
     BENCH_HYDRATE.get_or_init(|| std::env::var("MANUL_BENCH_HYDRATE").as_deref() == Ok("1"));
     icon::set_process_app_id();
