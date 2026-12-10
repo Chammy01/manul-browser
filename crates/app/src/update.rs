@@ -30,7 +30,8 @@ use windows::{
                 GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
             },
             GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-            SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+            SECURITY_ATTRIBUTES, TOKEN_INFORMATION_CLASS, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER,
+            TokenOwner, TokenUser,
         },
         Storage::FileSystem::CreateDirectoryW,
         System::Threading::{GetCurrentProcess, OpenProcessToken},
@@ -501,26 +502,42 @@ fn sid_to_string(sid: PSID) -> io::Result<String> {
     }
 }
 
-fn current_user_sid() -> io::Result<String> {
+/// A SID from the current process token: `TokenUser` or `TokenOwner`.
+fn token_sid(class: TOKEN_INFORMATION_CLASS) -> io::Result<String> {
     unsafe {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
         let mut len = 0u32;
-        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
-        // u64 backing keeps the TOKEN_USER view aligned.
+        let _ = GetTokenInformation(token, class, None, 0, &mut len);
+        // u64 backing keeps the TOKEN_USER / TOKEN_OWNER view aligned.
         let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
         let read = GetTokenInformation(
             token,
-            TokenUser,
+            class,
             Some(buf.as_mut_ptr().cast::<c_void>()),
             len,
             &mut len,
         );
         let _ = CloseHandle(token);
         read?;
-        let user = &*(buf.as_ptr().cast::<TOKEN_USER>());
-        sid_to_string(user.User.Sid)
+        // Both structs are a single leading SID pointer.
+        let sid = if class == TokenOwner {
+            (*(buf.as_ptr().cast::<TOKEN_OWNER>())).Owner
+        } else {
+            (*(buf.as_ptr().cast::<TOKEN_USER>())).User.Sid
+        };
+        sid_to_string(sid)
     }
+}
+
+fn current_user_sid() -> io::Result<String> {
+    token_sid(TokenUser)
+}
+
+/// The owner Windows gives objects this process creates. It is the user for a
+/// normal token but the Administrators group for an elevated one.
+fn token_default_owner_sid() -> io::Result<String> {
+    token_sid(TokenOwner)
 }
 
 /// The owner of `path` as a SID string.
@@ -555,9 +572,11 @@ fn is_reparse_point(path: &Path) -> io::Result<bool> {
 }
 
 /// Create `dir` with an owner-only, protected, inheritable DACL, or accept an
-/// existing one that is a real directory owned by `user_sid`. A reparse point
-/// (junction, symlink) or a foreign owner is refused, never followed.
-fn prepare_dir(dir: &Path, user_sid: &str) -> io::Result<()> {
+/// existing one that is a real directory owned by `user_sid` or by
+/// `default_owner` (this process's `TokenOwner`, see [`token_default_owner_sid`]).
+/// The DACL is always user-only. A reparse point (junction, symlink) or a
+/// foreign owner is refused, never followed.
+fn prepare_dir(dir: &Path, user_sid: &str, default_owner: Option<&str>) -> io::Result<()> {
     if let Some(parent) = dir.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -588,7 +607,8 @@ fn prepare_dir(dir: &Path, user_sid: &str) -> io::Result<()> {
     if is_reparse_point(dir)? || !fs::symlink_metadata(dir)?.is_dir() {
         return Err(io::Error::other("update folder is a link or not a folder"));
     }
-    if owner_sid(dir)? != user_sid {
+    let owner = owner_sid(dir)?;
+    if owner != user_sid && default_owner != Some(owner.as_str()) {
         return Err(io::Error::other("update folder is owned by someone else"));
     }
     Ok(())
@@ -596,7 +616,12 @@ fn prepare_dir(dir: &Path, user_sid: &str) -> io::Result<()> {
 
 /// [`prepare_dir`] for the current user.
 pub fn prepare_staging_dir(dir: &Path) -> io::Result<()> {
-    prepare_dir(dir, &current_user_sid()?)
+    // A failed owner lookup only narrows what is accepted (user SID alone).
+    prepare_dir(
+        dir,
+        &current_user_sid()?,
+        token_default_owner_sid().ok().as_deref(),
+    )
 }
 
 /// Delete the files of a leftover staging folder (never through a link) and
@@ -1483,7 +1508,12 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
         prepare_staging_dir(&dir).unwrap();
         let sid = current_user_sid().unwrap();
         assert!(dir.is_dir());
-        assert_eq!(owner_sid(&dir).unwrap(), sid);
+        // An elevated token owns new objects as Administrators, not the user.
+        let owner = owner_sid(&dir).unwrap();
+        assert!(
+            owner == sid || owner == token_default_owner_sid().unwrap(),
+            "{owner}"
+        );
         let sddl = dacl_sddl(&dir);
         // Protected (no inherited entries), one inheritable full-control ACE
         // for the current user and nobody else.
@@ -1525,16 +1555,32 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
     }
 
     #[test]
+    fn staging_reuses_its_own_folder_when_the_token_owner_is_not_the_user() {
+        // What an elevated process sees: the folder is owned by the token's
+        // default owner, which differs from the user SID.
+        let root = temp_dir("stage-elevated");
+        let dir = root.join("updates");
+        let user = current_user_sid().unwrap();
+        prepare_dir(&dir, &user, None).unwrap();
+        let owner = owner_sid(&dir).unwrap();
+        assert!(prepare_dir(&dir, "S-1-5-18", Some(&owner)).is_ok());
+        assert!(prepare_dir(&dir, "S-1-5-18", Some("S-1-5-19")).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn staging_refuses_a_foreign_owner_and_a_plain_file() {
         let root = temp_dir("stage-owner");
         let dir = root.join("updates");
         let sid = current_user_sid().unwrap();
-        prepare_dir(&dir, &sid).unwrap();
+        prepare_dir(&dir, &sid, None).unwrap();
         // The same folder seen from a different user's point of view.
-        assert!(prepare_dir(&dir, "S-1-5-18").is_err());
+        assert!(prepare_dir(&dir, "S-1-5-18", None).is_err());
+        // A default owner that is not the folder's owner does not help.
+        assert!(prepare_dir(&dir, "S-1-5-18", Some("S-1-5-19")).is_err());
         let file = root.join("file");
         fs::write(&file, b"x").unwrap();
-        assert!(prepare_dir(&file, &sid).is_err());
+        assert!(prepare_dir(&file, &sid, None).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 
