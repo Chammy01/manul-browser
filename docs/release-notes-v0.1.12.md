@@ -1,7 +1,7 @@
 # Manul v0.1.12
 
-Draft — not yet released. The manual "Check for updates" button from the previous draft cycle, plus the Wave 1
-fixes below. Nothing else changed from [v0.1.11](release-notes-v0.1.11.md).
+An on-demand update check, bookmarks export, privacy and hardening fixes on top of
+[v0.1.11](release-notes-v0.1.11.md).
 
 ## New
 
@@ -37,4 +37,5 @@ fixes below. Nothing else changed from [v0.1.11](release-notes-v0.1.11.md).
 
 ## Profiles
 
-No database schema change: profiles used by v0.1.11 open in v0.1.12, and vice versa.
+No database schema change: profiles used by v0.1.10 or v0.1.11 open in v0.1.12, and vice versa. As before,
+v0.1.8 and earlier cannot open a profile used by v0.1.9 or later.

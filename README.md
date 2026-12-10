@@ -2,7 +2,7 @@
 
 https://github.com/user-attachments/assets/be842971-6df7-46ef-b1d7-7263b16775af
 
-**[Download v0.1.11](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.11)** · Video not playing? [Open the MP4](https://github.com/Chammy01/manul-browser/releases/download/v0.1.2/manul-demo.mp4)
+**[Download v0.1.12](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.12)** · Video not playing? [Open the MP4](https://github.com/Chammy01/manul-browser/releases/download/v0.1.2/manul-demo.mp4)
 
 A Windows 11 browser built to stay light: a native [Slint](https://slint.dev) interface written in
 Rust over the Chromium-based Microsoft Edge WebView2 engine. Low memory use is the primary goal.
@@ -24,7 +24,7 @@ At 10 tabs Manul's five samples ranged 233-281 MiB. Earlier runs on the same mac
 
 ## Features
 
-Tabs (pin, mute, drag-reorder, duplicate, sleep), find in page, command palette, bookmarks,
+Tabs (pin, mute, drag-reorder, duplicate, sleep), find in page, command palette, bookmarks (import and export),
 history, downloads (pause/resume, SHA-256), containers, private windows, Shields (ad and tracker
 blocking), strict DNS-over-HTTPS option, cookie auto-delete, per-site fingerprint protection,
 Element Zapper (`Alt+Shift+Z`), per-tab memory view, crash and hang recovery with session restore,
@@ -51,22 +51,24 @@ Rendered off-screen from the v0.1.7 code; v0.1.8 redesigned the new tab page for
 
 ## Install
 
-Pick one of two downloads from the [v0.1.11 release](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.11):
+Pick one of two downloads from the [v0.1.12 release](https://github.com/Chammy01/manul-browser/releases/tag/v0.1.12):
 
-- **Installer:** `ManulSetup-0.1.11.exe`. Installs for your user without admin rights, adds a Start
+- **Installer:** `ManulSetup-0.1.12.exe`. Installs for your user without admin rights, adds a Start
   Menu shortcut (and an optional desktop shortcut) and an uninstall entry in Settings -> Apps.
   Uninstalling asks whether to also delete your profile.
-- **Portable zip:** `manul-v0.1.11-win-x64.zip`. Extract it anywhere and run `manul.exe`.
+- **Portable zip:** `manul-v0.1.12-win-x64.zip`. Extract it anywhere and run `manul.exe`.
 
 Check either file against `SHA256SUMS.txt`, for example
-`certutil -hashfile ManulSetup-0.1.11.exe SHA256`. Since v0.1.9 every release also carries
+`certutil -hashfile ManulSetup-0.1.12.exe SHA256`. Since v0.1.9 every release also carries
 `SHA256SUMS.txt.sig`, an Ed25519 signature over the checksum list.
 
 You need the Microsoft Edge WebView2 Runtime, which comes preinstalled on Windows 11. **The
 installer and the exe are not code-signed with a Windows certificate**, so Windows SmartScreen will
 warn on first run: click **More info -> Run anyway**. Manul asks GitHub once a day whether a newer
 release exists and shows it in the menu and Settings -> About (turn this off there). Installed copies
-offer **Download & restart to update**: Manul downloads the installer only when you click it, checks
+offer **Download & restart to update**, and **Check for updates** in Settings -> About checks right
+away (even with the daily check off) and updates the same way, asking first if private windows or
+downloads would be closed. Manul downloads the installer only after one of those clicks, checks
 that `SHA256SUMS.txt` carries a valid signature from Manul's release keys (built into the app), checks
 the installer against it, closes, upgrades and reopens with your tabs. Updates from v0.1.8 or earlier
 still use the old checksum-only check once; from v0.1.9 on, an unsigned or wrongly signed
@@ -74,7 +76,7 @@ release is refused.
 The portable zip only links to the release page: replace the exe to update.
 The installer registers Manul in Windows Settings -> Default apps (you still pick it there; see
 [`docs/default-browser-spec.md`](docs/default-browser-spec.md)). The portable zip does not
-register anything. Release notes: [`docs/release-notes-v0.1.11.md`](docs/release-notes-v0.1.11.md).
+register anything. Release notes: [`docs/release-notes-v0.1.12.md`](docs/release-notes-v0.1.12.md).
 
 ## Saved passwords
 
