@@ -2,11 +2,15 @@
 
 use std::rc::Rc;
 
+use crate::vault::{Vault, lock_on_session_change};
 use manul_ui::{AppWindow, Motion};
 use slint::ComponentHandle;
 
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+    System::RemoteDesktop::{
+        NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
+    },
     UI::{
         HiDpi::GetDpiForWindow,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
@@ -14,7 +18,7 @@ use windows::Win32::{
             GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP,
             HTTOPLEFT, HTTOPRIGHT, IsZoomed, SIZE_MINIMIZED, SPI_GETCLIENTAREAANIMATION,
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW, WM_NCDESTROY, WM_NCHITTEST,
-            WM_SETTINGCHANGE, WM_SIZE,
+            WM_SETTINGCHANGE, WM_SIZE, WM_WTSSESSION_CHANGE,
         },
     },
 };
@@ -37,12 +41,15 @@ pub(crate) fn reduced_motion() -> bool {
 pub(crate) fn install<F: Fn() + 'static>(
     hwnd: HWND,
     window: &AppWindow,
+    vault: Rc<dyn Vault>,
     resized: F,
 ) -> std::io::Result<()> {
     window.global::<Motion>().set_reduced(reduced_motion());
     let window = window.as_weak();
-    install_subclass(hwnd, move |message| {
-        if message == WM_SETTINGCHANGE {
+    install_subclass(hwnd, move |message, wparam| {
+        if message == WM_WTSSESSION_CHANGE {
+            lock_on_session_change(&*vault, wparam);
+        } else if message == WM_SETTINGCHANGE {
             if let Some(window) = window.upgrade() {
                 window.global::<Motion>().set_reduced(reduced_motion());
             }
@@ -52,13 +59,15 @@ pub(crate) fn install<F: Fn() + 'static>(
     })
 }
 
-fn install_subclass<F: Fn(u32) + 'static>(hwnd: HWND, resized: F) -> std::io::Result<()> {
+fn install_subclass<F: Fn(u32, usize) + 'static>(hwnd: HWND, resized: F) -> std::io::Result<()> {
     // winit already keeps WS_THICKFRAME for resizable undecorated windows
     // and makes their frame part of the client area via WM_NCCALCSIZE.
     let callback = Rc::into_raw(Rc::new(resized));
     if unsafe { SetWindowSubclass(hwnd, Some(subclass::<F>), SUBCLASS_ID, callback as usize) }
         .as_bool()
     {
+        // Best effort: without it the idle lock still applies.
+        let _ = unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) };
         Ok(())
     } else {
         drop(unsafe { Rc::from_raw(callback) });
@@ -80,7 +89,7 @@ pub(crate) fn resize_inset(hwnd: HWND) -> u32 {
     }
 }
 
-unsafe extern "system" fn subclass<F: Fn(u32) + 'static>(
+unsafe extern "system" fn subclass<F: Fn(u32, usize) + 'static>(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
@@ -99,9 +108,11 @@ unsafe extern "system" fn subclass<F: Fn(u32) + 'static>(
             return LRESULT(hit_test(rect, x, y, resize_inset(hwnd) as i32) as isize);
         }
     } else if message == WM_NCDESTROY {
+        let _ = unsafe { WTSUnRegisterSessionNotification(hwnd) };
         let _ = unsafe { RemoveWindowSubclass(hwnd, Some(subclass::<F>), id) };
         drop(unsafe { Rc::from_raw(callback) });
     } else if message == WM_SETTINGCHANGE
+        || message == WM_WTSSESSION_CHANGE
         || (message == WM_SIZE && wparam.0 != SIZE_MINIMIZED as usize)
     {
         // Keep the callback alive if forwarding this message destroys the HWND.
@@ -110,7 +121,7 @@ unsafe extern "system" fn subclass<F: Fn(u32) + 'static>(
             Rc::from_raw(callback)
         };
         let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-        resized(message);
+        resized(message, wparam.0);
         return result;
     }
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }

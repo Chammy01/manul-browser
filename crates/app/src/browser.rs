@@ -525,7 +525,7 @@ impl Browser {
 
         let weak_browser = Rc::downgrade(&browser);
         let weak_window = window.as_weak();
-        crate::window_frame::install(hwnd, window, move || {
+        crate::window_frame::install(hwnd, window, shared.vault.clone(), move || {
             // The native resize loop can defer winit delivery and Slint timers
             // until mouse-up. Keep the active child in sync with each WM_SIZE.
             if let (Some(browser), Some(window)) = (weak_browser.upgrade(), weak_window.upgrade())

@@ -33,6 +33,7 @@ use windows::{
             },
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
         },
+        UI::WindowsAndMessaging::WTS_SESSION_LOCK,
         UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SetForegroundWindow},
     },
     core::{HSTRING, PCWSTR, w},
@@ -52,6 +53,14 @@ pub enum Unlock {
     /// right after, so the caller persists `meta` and migrates the rows before
     /// any other work can seal with the new key (`migrate_to_v2`).
     Enrolled(VaultMeta),
+}
+
+/// WM_WTSSESSION_CHANGE: a locked Windows session locks (zeroizes) the vault.
+/// Every other session event (unlock, logon, remote connect...) is ignored.
+pub fn lock_on_session_change(vault: &dyn Vault, event: usize) {
+    if event == WTS_SESSION_LOCK as usize {
+        vault.lock();
+    }
 }
 
 pub trait Vault {
@@ -706,6 +715,27 @@ mod tests {
         );
         assert_eq!(vault.status(), VaultStatus::V2Locked);
         assert_eq!(vault.seal("o", "u", b"x").unwrap_err(), VaultError::Locked);
+    }
+
+    #[test]
+    fn only_the_session_lock_event_locks_the_vault() {
+        use windows::Win32::UI::WindowsAndMessaging::{WTS_SESSION_LOGON, WTS_SESSION_UNLOCK};
+        let (_, vault) = v1_store(0);
+        let meta = enrol(&vault);
+        vault.load_meta(Some(meta.clone()));
+        // Unlock events never unlock a locked vault.
+        lock_on_session_change(&vault, WTS_SESSION_UNLOCK as usize);
+        assert_eq!(vault.status(), VaultStatus::V2Locked);
+        // Other events leave an unlocked vault unlocked.
+        let (_, vk) = core::create([5; 16], &[9; 256], "Manul.Vault.t", 2).unwrap();
+        vault.0.borrow_mut().adopt(meta, vk, Instant::now());
+        assert_ne!(vault.status(), VaultStatus::V2Locked);
+        for event in [WTS_SESSION_UNLOCK, WTS_SESSION_LOGON] {
+            lock_on_session_change(&vault, event as usize);
+            assert_ne!(vault.status(), VaultStatus::V2Locked);
+        }
+        lock_on_session_change(&vault, WTS_SESSION_LOCK as usize);
+        assert_eq!(vault.status(), VaultStatus::V2Locked);
     }
 
     #[test]
