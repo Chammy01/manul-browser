@@ -143,6 +143,29 @@ function renderUpdate(update) {
   } else {
     desc.textContent = 'Downloads the installer from GitHub, checks it against the published SHA-256, then restarts Manul to install it.';
   }
+  const manual = update.manualCheck || { state: 'idle', available: null };
+  const checkStatus = byId('checkUpdateStatus');
+  checkStatus.className = 'row-desc';
+  byId('checkUpdate').disabled = manual.state === 'checking' || busy;
+  if (manual.state === 'checking') {
+    checkStatus.textContent = 'Checking GitHub…';
+  } else if (manual.state === 'failed') {
+    checkStatus.textContent = "Couldn't check for updates. Check your connection and try again.";
+    checkStatus.classList.add('err');
+  } else if (manual.state === 'up-to-date') {
+    checkStatus.textContent = "You're up to date.";
+    checkStatus.classList.add('ok');
+  } else if (manual.state === 'available') {
+    checkStatus.textContent = manual.available
+      ? `${manual.available} is available — open the release page below to update.`
+      : 'A newer version is available — open the release page below to update.';
+  } else if (busy) {
+    checkStatus.textContent = 'Updating… Manul will restart when the download is verified.';
+  } else {
+    checkStatus.textContent = update.enabled
+      ? 'Manul also checks automatically once a day.'
+      : 'Automatic checks are off — you can still check manually.';
+  }
   byId('installSpin').hidden = !busy;
   byId('cancelInstall').hidden = install.state !== 'downloading';
   byId('installUpdate').hidden = !update.canInstall || busy;
@@ -303,6 +326,9 @@ byId('clearSearches').addEventListener('click', () => run(async () => {
 }));
 updateCheck.addEventListener('change', () => save());
 byId('openRelease').addEventListener('click', () => run(() => request('settings.openRelease')));
+byId('checkUpdate').addEventListener('click', () => run(async () => {
+  render(await request('settings.checkForUpdates'));
+}));
 byId('installUpdate').addEventListener('click', () => run(async () => {
   await load(); // fresh private-window and download counts
   if (state.update.canInstall) showConfirm();

@@ -251,6 +251,11 @@ enum SettingsRequest {
     ClearSearches,
     #[serde(rename = "settings.updateLists")]
     UpdateLists,
+    /// Manual "Check for updates": ignores the daily throttle and the
+    /// automatic-check toggle; auto-installs when a newer release is
+    /// installable here.
+    #[serde(rename = "settings.checkForUpdates")]
+    CheckForUpdates,
     #[serde(rename = "settings.openRelease")]
     OpenRelease,
     #[serde(rename = "settings.installUpdate")]
@@ -453,6 +458,10 @@ impl Browser {
                 self.start_list_update();
                 self.poll_lists();
                 json!({ "updating": self.refresh.in_flight.get() })
+            }
+            SettingsRequest::CheckForUpdates => {
+                self.start_manual_update_check()?;
+                self.settings_view()
             }
             SettingsRequest::OpenRelease => {
                 self.open_release_page();

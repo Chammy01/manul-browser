@@ -2,7 +2,10 @@
 //! never from a private window. Installed copies (per-user Inno install) can
 //! download, verify and hand off to the new installer at exit; portable and
 //! all-users copies only link to the release page. See `crate::update` for
-//! the decisions and `docs/v0.1.4-spec.md`, `docs/v0.1.6-spec.md`.
+//! the decisions and `docs/v0.1.4-spec.md`, `docs/v0.1.6-spec.md`. A manual
+//! check from Settings ("Check for updates") ignores the daily throttle and
+//! the automatic-check toggle, and proceeds straight into the verified
+//! download + restart when a newer release is installable here.
 
 use std::{
     cell::{Cell, RefCell},
@@ -63,6 +66,50 @@ enum DownloadMsg {
     Done(Result<update::Staged, DownloadError>),
 }
 
+/// Outcome of a manual "Check for updates" click, shown in Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum ManualCheck {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    /// A newer release exists but cannot auto-install here (portable copy
+    /// or a private window); Settings points at the release page.
+    Available,
+    Failed,
+}
+
+enum ManualCheckMsg {
+    Notice(UpdateNotice),
+    Failed,
+}
+
+/// The notice a manual check stores for a fetched `latest` tag: the check
+/// time is always recorded, and the tag is kept only when it is newer.
+fn manual_notice(latest_tag: &str, now: u64, current: &str) -> Option<UpdateNotice> {
+    let latest = update::parse_version(latest_tag)?;
+    Some(UpdateNotice {
+        last_check: Some(now),
+        available: update::is_newer(&update::tag(latest), current).then(|| update::tag(latest)),
+    })
+}
+
+/// Whether a manual check that found `available` goes straight into the
+/// download on this window: an installed copy in a normal window only.
+/// The automatic-check toggle does not gate a check the user just asked for.
+fn manual_install_version(
+    installed: bool,
+    private: bool,
+    available: Option<&str>,
+    current: &str,
+) -> Option<update::Version> {
+    if !installed || private {
+        return None;
+    }
+    let tag = available?;
+    update::is_newer(tag, current).then(|| update::parse_version(tag))?
+}
+
 /// Shared by all windows.
 pub(super) struct UpdateShared {
     notice: RefCell<UpdateNotice>,
@@ -73,6 +120,8 @@ pub(super) struct UpdateShared {
     cancel: RefCell<Option<Arc<AtomicBool>>>,
     /// The menu asked Settings to bring the update row into view once.
     focus: Cell<bool>,
+    /// The latest manual "Check for updates" outcome.
+    manual: RefCell<ManualCheck>,
 }
 
 impl UpdateShared {
@@ -84,6 +133,7 @@ impl UpdateShared {
             install: RefCell::default(),
             cancel: RefCell::default(),
             focus: Cell::new(false),
+            manual: RefCell::default(),
         }
     }
 }
@@ -95,6 +145,7 @@ pub(super) struct UpdateCheck {
     timer: Timer,
     download_rx: Option<Receiver<DownloadMsg>>,
     download_timer: Timer,
+    manual_rx: Option<Receiver<ManualCheckMsg>>,
 }
 
 impl Browser {
@@ -130,8 +181,15 @@ impl Browser {
     }
 
     pub(super) fn poll_update_check(&mut self, _window: &AppWindow) {
-        let Some(rx) = &self.update_check.rx else {
+        self.poll_auto_check();
+        self.poll_manual_check();
+        if self.update_check.rx.is_none() && self.update_check.manual_rx.is_none() {
             self.update_check.timer.stop();
+        }
+    }
+
+    fn poll_auto_check(&mut self) {
+        let Some(rx) = &self.update_check.rx else {
             return;
         };
         match rx.try_recv() {
@@ -147,7 +205,93 @@ impl Browser {
             Ok(None) | Err(TryRecvError::Disconnected) => {}
         }
         self.update_check.rx = None;
-        self.update_check.timer.stop();
+    }
+
+    /// "Check for updates" in Settings: force a check now (no daily
+    /// throttle, no toggle gate), and when a newer release is installable
+    /// here go straight into the verified download and restart.
+    pub(super) fn start_manual_update_check(&mut self) -> AppResult {
+        if *self.updates.manual.borrow() == ManualCheck::Checking
+            || self.updates.install.borrow().busy()
+        {
+            return Ok(());
+        }
+        let current = env!("CARGO_PKG_VERSION").to_owned();
+        let (tx, rx) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("manul-update-manual-check".into())
+            .spawn(move || {
+                let message = match update::fetch_latest_tag() {
+                    Ok(tag) => match manual_notice(&tag, update::unix_now(), &current) {
+                        Some(notice) => ManualCheckMsg::Notice(notice),
+                        None => ManualCheckMsg::Failed,
+                    },
+                    Err(_) => ManualCheckMsg::Failed,
+                };
+                let _ = tx.send(message);
+            });
+        if spawned.is_err() {
+            *self.updates.manual.borrow_mut() = ManualCheck::Failed;
+            self.broadcast_pages(super::pages::PageData::Settings);
+            return Ok(());
+        }
+        *self.updates.manual.borrow_mut() = ManualCheck::Checking;
+        self.update_check.manual_rx = Some(rx);
+        let dispatch = self.dispatch.clone();
+        self.update_check
+            .timer
+            .start(TimerMode::Repeated, POLL, move || {
+                dispatch.send(Action::UpdatePoll);
+            });
+        self.broadcast_pages(super::pages::PageData::Settings);
+        Ok(())
+    }
+
+    fn poll_manual_check(&mut self) {
+        let Some(rx) = &self.update_check.manual_rx else {
+            return;
+        };
+        let message = match rx.try_recv() {
+            Ok(message) => message,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => ManualCheckMsg::Failed,
+        };
+        self.update_check.manual_rx = None;
+        match message {
+            ManualCheckMsg::Failed => {
+                *self.updates.manual.borrow_mut() = ManualCheck::Failed;
+            }
+            ManualCheckMsg::Notice(notice) => {
+                if let Err(error) = self.store.set_update_notice(&notice) {
+                    eprintln!("Manul update notice: {error}");
+                }
+                let version = manual_install_version(
+                    self.updates.mode == InstallMode::Installed,
+                    self.kind.is_private(),
+                    notice.available.as_deref(),
+                    env!("CARGO_PKG_VERSION"),
+                );
+                let found = notice.available.is_some();
+                *self.updates.notice.borrow_mut() = notice;
+                match version {
+                    Some(version) => {
+                        *self.updates.manual.borrow_mut() = ManualCheck::Idle;
+                        if let Err(error) = self.begin_update_install(version) {
+                            eprintln!("Manul update: {error}");
+                            *self.updates.manual.borrow_mut() = ManualCheck::Failed;
+                        }
+                    }
+                    None => {
+                        *self.updates.manual.borrow_mut() = if found {
+                            ManualCheck::Available
+                        } else {
+                            ManualCheck::UpToDate
+                        };
+                    }
+                }
+            }
+        }
+        self.broadcast_pages(super::pages::PageData::Settings);
     }
 
     /// The newer release to announce, or `None` when checks are off or the
@@ -256,6 +400,18 @@ impl Browser {
                 },
             },
             "impact": { "privateWindows": private, "downloads": downloads },
+            "manualCheck": {
+                "state": match &*self.updates.manual.borrow() {
+                    ManualCheck::Idle => "idle",
+                    ManualCheck::Checking => "checking",
+                    ManualCheck::UpToDate => "up-to-date",
+                    ManualCheck::Available => "available",
+                    ManualCheck::Failed => "failed",
+                },
+                "available": (*self.updates.manual.borrow() == ManualCheck::Available)
+                    .then(|| self.updates.notice.borrow().available.clone())
+                    .flatten(),
+            },
         })
     }
 
@@ -279,6 +435,16 @@ impl Browser {
         else {
             return Ok(());
         };
+        self.begin_update_install(version)
+    }
+
+    /// Fetch and verify the installer for `version` on a background thread
+    /// (one at a time), then hand off to it at exit. Shared by the Settings
+    /// confirmation button and the manual-check auto-install path.
+    fn begin_update_install(&mut self, version: update::Version) -> AppResult {
+        if self.updates.install.borrow().busy() {
+            return Ok(());
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         let flag = cancel.clone();
@@ -402,5 +568,43 @@ mod tests {
         assert_eq!(InstallState::Idle.percent(), None);
         assert!(at(0, None).busy() && InstallState::Restarting.busy());
         assert!(!InstallState::Failed("x".into()).busy() && !InstallState::Idle.busy());
+    }
+
+    #[test]
+    fn a_manual_notice_records_the_check_and_only_newer_tags() {
+        let notice = manual_notice("v0.2.0", 42, "0.1.11").unwrap();
+        assert_eq!(notice.last_check, Some(42));
+        assert_eq!(notice.available.as_deref(), Some("v0.2.0"));
+        // Same or older: checked, but nothing available.
+        for tag in ["v0.1.11", "v0.1.10", "0.1.11"] {
+            let notice = manual_notice(tag, 42, "0.1.11").unwrap();
+            assert_eq!(notice.last_check, Some(42));
+            assert_eq!(notice.available, None, "{tag}");
+        }
+        // Junk from the API is a failed check, never a notice.
+        assert_eq!(manual_notice("latest", 42, "0.1.11"), None);
+        assert_eq!(manual_notice("v1.2.3-beta", 42, "0.1.11"), None);
+    }
+
+    #[test]
+    fn a_manual_check_auto_installs_only_on_installed_normal_windows() {
+        let newer = Some("v0.2.0");
+        assert_eq!(
+            manual_install_version(true, false, newer, "0.1.11"),
+            Some((0, 2, 0))
+        );
+        // Portable copies and private windows never auto-install.
+        assert_eq!(manual_install_version(false, false, newer, "0.1.11"), None);
+        assert_eq!(manual_install_version(true, true, newer, "0.1.11"), None);
+        // Nothing found, or found but not newer than this build.
+        assert_eq!(manual_install_version(true, false, None, "0.1.11"), None);
+        assert_eq!(
+            manual_install_version(true, false, Some("v0.1.11"), "0.1.11"),
+            None
+        );
+        assert_eq!(
+            manual_install_version(true, false, Some("garbage"), "0.1.11"),
+            None
+        );
     }
 }

@@ -1,9 +1,10 @@
 //! Opt-out update notice: asks GitHub at most once a day whether a newer
 //! release exists. v0.1.6 adds a user-initiated update for installed copies:
 //! download the installer, verify it against the release's SHA256SUMS.txt,
-//! then hand off to it at exit (`docs/v0.1.6-spec.md`). Nothing is ever
-//! downloaded in the background. Pure decisions live here so they can be
-//! tested without a network.
+//! then hand off to it at exit (`docs/v0.1.6-spec.md`). The automatic check
+//! never downloads anything; only a Settings click (the manual check or the
+//! "Download & restart" confirmation) starts a download. Pure decisions
+//! live here so they can be tested without a network.
 
 use std::{
     ffi::c_void,

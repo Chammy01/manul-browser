@@ -149,6 +149,10 @@
             <div class="row-text"><label class="row-label" for="updateCheck">Check for new versions</label><span class="row-desc">Asks GitHub once a day if a newer release exists. Nothing is downloaded or installed unless you choose to update. Turn off to make no request.</span></div>
             <label class="toggle"><input type="checkbox" id="updateCheck"><span class="t"></span></label>
           </div>
+          <div class="row">
+            <div class="row-text"><span class="row-label">App updates</span><span class="row-desc" id="checkUpdateStatus" role="status">Manul also checks automatically once a day.</span></div>
+            <div class="row-actions"><button class="btn-ghost" type="button" id="checkUpdate">Check for updates</button></div>
+          </div>
           <div class="row" id="updateRow" hidden>
             <div class="row-text"><span class="row-label" id="updateAvail"></span><span class="row-desc" id="updateDesc" role="status">Opens the release page in a new tab.</span></div>
             <div class="row-actions">
