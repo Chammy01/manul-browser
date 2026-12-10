@@ -7,7 +7,12 @@ param(
   [string]$OutDir = 'E:\cargo-target\dist\installer',
   [string]$Version = '0.1.8',
   # Also build manul-v<version>-win-x64.zip (manul.exe, LICENSE, README.txt at the root).
-  [switch]$Zip
+  [switch]$Zip,
+  # Path to the offline release private key (base64 seed file from `release_sign keygen`).
+  [string]$SigningKey,
+  # Fail when no -SigningKey is given (an unsigned release is rejected by 0.1.9+ updaters).
+  # Pass -RequireSignature:$false only for local test builds.
+  [bool]$RequireSignature = $true
 )
 $ErrorActionPreference = 'Stop'
 $repo = Resolve-Path "$PSScriptRoot\..\.."
@@ -15,6 +20,8 @@ $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFile
   Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 6 not found (winget install JRSoftware.InnoSetup).' }
 if (-not (Test-Path $Exe)) { throw "manul.exe not found: $Exe" }
+if ($RequireSignature -and -not $SigningKey) { throw 'No -SigningKey given: 0.1.9+ updaters reject unsigned releases (use -RequireSignature:$false for a local test build).' }
+if ($SigningKey -and -not (Test-Path $SigningKey)) { throw "Signing key file not found: $SigningKey" }
 # v0.1.9 L6: refuse to package a binary built without Control Flow Guard.
 & pwsh -NoProfile -File "$PSScriptRoot\..\check-cfg.ps1" -Exe $Exe
 if ($LASTEXITCODE -ne 0) { throw "Control Flow Guard check failed for $Exe (see .cargo/config.toml)" }
@@ -43,4 +50,20 @@ $lines = foreach ($file in $artifacts) {
 }
 $sums = ($lines -join "`n") + "`n"
 [IO.File]::WriteAllText((Join-Path $OutDir 'SHA256SUMS.txt'), $sums, [Text.UTF8Encoding]::new($false))
+$sumsPath = Join-Path $OutDir 'SHA256SUMS.txt'
+$sigPath = "$sumsPath.sig"
+Remove-Item -Force $sigPath -ErrorAction SilentlyContinue
+if ($SigningKey) {
+  $env:MANUL_SIGNING_KEY_FILE = (Resolve-Path $SigningKey).Path
+  try {
+    Push-Location $repo
+    & cargo run --quiet --locked --release -p manul --example release_sign -- sign $sumsPath $sigPath
+    if ($LASTEXITCODE -ne 0) { throw "release_sign failed ($LASTEXITCODE)" }
+  } finally {
+    Pop-Location
+    Remove-Item Env:\MANUL_SIGNING_KEY_FILE -ErrorAction SilentlyContinue
+  }
+  if (-not (Test-Path $sigPath)) { throw 'SHA256SUMS.txt.sig was not written' }
+  Write-Host "Signed: $sigPath (verify the DOWNLOADED assets with release_sign verify before announcing)"
+}
 $sums
