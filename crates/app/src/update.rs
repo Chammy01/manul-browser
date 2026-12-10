@@ -1501,6 +1501,12 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
         assert_eq!(staging_sddl("S-1-5-21-1"), "D:PAI(A;OICI;FA;;;S-1-5-21-1)");
     }
 
+    /// Whether an SDDL string's only ACE trusts `sid`. SDDL prints the built-in
+    /// Administrator account (RID 500) by its alias "LA", so accept that form.
+    fn names_trustee(sddl: &str, sid: &str) -> bool {
+        sddl.ends_with(&format!("{sid})")) || (sid.ends_with("-500") && sddl.ends_with(";;;LA)"))
+    }
+
     #[test]
     fn staging_dir_is_created_with_an_owner_only_protected_dacl() {
         let root = temp_dir("stage-acl");
@@ -1520,12 +1526,12 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
         assert!(sddl.starts_with("D:P"), "{sddl}");
         assert_eq!(sddl.matches('(').count(), 1, "{sddl}");
         assert!(sddl.contains(";OICI;FA;;;"), "{sddl}");
-        assert!(sddl.ends_with(&format!("{sid})")), "{sddl}");
+        assert!(names_trustee(&sddl, &sid), "{sddl}");
         // A file created inside inherits exactly that and is usable.
         fs::write(dir.join("probe"), b"x").unwrap();
         let inherited = dacl_sddl(&dir.join("probe"));
         assert_eq!(inherited.matches('(').count(), 1, "{inherited}");
-        assert!(inherited.contains(&sid), "{inherited}");
+        assert!(names_trustee(&inherited, &sid), "{inherited}");
         // Preparing an existing folder of ours again is fine.
         prepare_staging_dir(&dir).unwrap();
         let _ = fs::remove_dir_all(&root);
