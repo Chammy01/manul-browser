@@ -207,6 +207,7 @@ impl SessionStore {
     pub fn delete_credential(&self, id: i64) -> Result<()> {
         self.conn
             .execute("DELETE FROM credentials WHERE id = ?1", [id])?;
+        self.checkpoint();
         Ok(())
     }
 

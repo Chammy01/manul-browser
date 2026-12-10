@@ -150,6 +150,15 @@ impl SessionStore {
         Self::migrate(conn)
     }
 
+    /// Fold the write-ahead log into the database and truncate it, so rows
+    /// deleted by a "clear" do not linger in the `-wal` file. Best effort:
+    /// the delete itself already succeeded.
+    pub(crate) fn checkpoint(&self) {
+        let _ = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    }
+
     /// In-memory store, for tests.
     pub fn open_in_memory() -> Result<Self> {
         Self::migrate(Connection::open_in_memory()?)
@@ -157,6 +166,8 @@ impl SessionStore {
 
     fn migrate(mut conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", true)?;
+        // v0.1.9: deleted rows are overwritten with zeros, not just unlinked.
+        conn.pragma_update(None, "secure_delete", true)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: u32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version > SCHEMA_VERSION {

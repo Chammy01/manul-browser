@@ -465,6 +465,7 @@ impl SessionStore {
         )?;
         Self::reconcile_history(&tx)?;
         tx.commit()?;
+        self.checkpoint();
         Ok(())
     }
 
@@ -565,6 +566,7 @@ impl SessionStore {
             "DELETE FROM downloads WHERE state != ?1 AND (?2 IS NULL OR started_at >= ?2)",
             params![DownloadState::InProgress.as_str(), since],
         )?;
+        self.checkpoint();
         Ok(())
     }
 
@@ -677,6 +679,40 @@ impl SessionStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Raw bytes of the database and its write-ahead log.
+    fn raw_bytes(path: &std::path::Path) -> Vec<u8> {
+        let mut bytes = std::fs::read(path).unwrap_or_default();
+        let mut wal = path.as_os_str().to_owned();
+        wal.push("-wal");
+        bytes.extend(std::fs::read(std::path::PathBuf::from(wal)).unwrap_or_default());
+        bytes
+    }
+
+    fn contains(haystack: &[u8], needle: &str) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|window| window == needle.as_bytes())
+    }
+
+    #[test]
+    fn cleared_history_is_gone_from_the_database_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("manul.db");
+        let store = SessionStore::open(&path).unwrap();
+        let marker = "https://secure-delete-marker-7d41.example/page";
+        store
+            .record_visit(marker, "Marker title 7d41", 1_000)
+            .unwrap();
+        assert!(
+            contains(&raw_bytes(&path), "secure-delete-marker-7d41"),
+            "the marker must be on disk before the clear"
+        );
+        store.clear_history(None).unwrap();
+        let after = raw_bytes(&path);
+        assert!(!contains(&after, "secure-delete-marker-7d41"));
+        assert!(!contains(&after, "Marker title 7d41"));
+    }
 
     fn store() -> SessionStore {
         SessionStore::open_in_memory().unwrap()

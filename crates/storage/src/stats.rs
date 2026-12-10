@@ -303,6 +303,7 @@ impl SessionStore {
              UPDATE shields_stats SET blocked = 0 WHERE id = 1;",
         )?;
         tx.commit()?;
+        self.checkpoint();
         Ok(())
     }
 }

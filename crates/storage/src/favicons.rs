@@ -99,6 +99,7 @@ impl SessionStore {
 
     pub fn clear_favicons(&self) -> Result<()> {
         self.conn.execute("DELETE FROM favicons", [])?;
+        self.checkpoint();
         Ok(())
     }
 
