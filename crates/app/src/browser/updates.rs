@@ -590,6 +590,11 @@ impl Browser {
             })?;
         *self.updates.cancel.borrow_mut() = Some(cancel);
         *self.updates.install_version.borrow_mut() = Some(version);
+        // A confirmed install supersedes the manual "ready to install" line,
+        // so Settings shows download progress instead.
+        if *self.updates.manual.borrow() == ManualCheck::Ready {
+            *self.updates.manual.borrow_mut() = ManualCheck::Idle;
+        }
         *self.updates.install.borrow_mut() = InstallState::Downloading {
             received: 0,
             total: None,
