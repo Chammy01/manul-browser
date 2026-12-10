@@ -96,6 +96,21 @@ fn mini() -> Vec<Resource> {
         .unwrap_or_else(|error| panic!("{error:?}"))
 }
 
+fn mini_sources() -> Vec<(String, String)> {
+    vec![("scriptlets.js".to_owned(), SCRIPTLETS.to_owned())]
+}
+
+/// Pin the mini library for this test thread and return its sources.
+fn pin_mini() -> Vec<(String, String)> {
+    let sources = mini_sources();
+    let pins = sources
+        .iter()
+        .map(|(name, text)| (name.clone(), hex(&Sha256::digest(text.as_bytes()))))
+        .collect();
+    PIN_OVERRIDE.with(|cell| *cell.borrow_mut() = Some(pins));
+    sources
+}
+
 fn find<'a>(resources: &'a [Resource], name: &str) -> &'a Resource {
     resources
         .iter()
@@ -188,7 +203,7 @@ fn cache_round_trip_and_retry_throttle() {
         "a recent failure must throttle retries"
     );
     let resources = mini();
-    save(&config, &resources).unwrap();
+    save(&config, &pin_mini()).unwrap();
     let loaded = load(&config).unwrap();
     assert_eq!(loaded.len(), resources.len());
     assert_eq!(find(&loaded, "json-prune.js").aliases, ["json-prune"]);
@@ -196,7 +211,7 @@ fn cache_round_trip_and_retry_throttle() {
     // A cache written for another pin is ignored.
     fs::write(
         cache_path(&config),
-        br#"{"id":"some-other-pin","resources":[]}"#,
+        br#"{"id":"some-other-pin","sources":[]}"#,
     )
     .unwrap();
     assert!(load(&config).is_none());
@@ -273,7 +288,7 @@ untrusted.example##+js(json-prune, ads)
 
 fn trust_shields(dir: &tempfile::TempDir) -> crate::Shields {
     let config = config(dir);
-    save(&config, &mini()).unwrap();
+    save(&config, &pin_mini()).unwrap();
     let mut shields = crate::Shields::new(config.clone());
     let update = crate::ListUpdate::prepare(
         &config,
@@ -337,12 +352,51 @@ fn only_first_party_ubo_lists_are_trusted() {
 }
 
 #[test]
+fn cached_sources_must_match_their_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(&dir);
+    let sources = pin_mini();
+    save(&config, &sources).unwrap();
+    // Untouched cache loads, and equals a direct conversion of the sources.
+    let loaded = load(&config).unwrap();
+    let direct = convert(&sources).unwrap();
+    assert_eq!(loaded.len(), direct.len());
+    for (a, b) in loaded.iter().zip(&direct) {
+        assert_eq!((&a.name, &a.content), (&b.name, &b.content));
+    }
+    // One changed byte in a cached source: treated as missing.
+    let mut tampered = sources.clone();
+    tampered[0].1.push(' ');
+    save(&config, &tampered).unwrap();
+    assert!(load(&config).is_none(), "tampered source must not load");
+    assert_eq!(status(&config), LibraryStatus::Missing);
+    assert!(fetch_due(&config));
+    // A pinned file missing from the cache: also missing.
+    save(&config, &[]).unwrap();
+    assert!(load(&config).is_none());
+}
+
+#[test]
+fn real_pins_reject_a_foreign_cache() {
+    // No override: the compiled-in FILES pins apply. A cache holding other
+    // text under the right names cannot load.
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(&dir);
+    let forged: Vec<(String, String)> = FILES
+        .iter()
+        .map(|(name, _)| ((*name).to_owned(), "// forged".to_owned()))
+        .collect();
+    save(&config, &forged).unwrap();
+    assert!(load(&config).is_none());
+}
+
+#[test]
 fn status_reports_missing_failed_and_ready() {
     let dir = tempfile::tempdir().unwrap();
     let config = config(&dir);
     assert_eq!(status(&config), LibraryStatus::Missing);
     note_failure(&config);
     assert_eq!(status(&config), LibraryStatus::Failed);
-    save(&config, &mini()).unwrap();
+    save(&config, &pin_mini()).unwrap();
     assert_eq!(status(&config), LibraryStatus::Ready);
 }

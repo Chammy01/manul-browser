@@ -33,7 +33,7 @@ pub const UBO_VERSION: &str = "1.77.4";
 /// Commit of that release (tag `1.77.4`).
 pub const UBO_COMMIT: &str = "107ff911f2c091fb38ef9b3d3c7e84e2d0eb18fa";
 /// Identifies the pinned library inside the cache; changes with any pin change.
-pub const LIBRARY_ID: &str = "ubo-1.77.4-107ff911f2c0-v1";
+pub const LIBRARY_ID: &str = "ubo-1.77.4-107ff911f2c0-v2";
 
 const BASE_URL: &str = "https://raw.githubusercontent.com/gorhill/uBlock";
 const CACHE_FILE: &str = "scriptlets.cache";
@@ -196,9 +196,9 @@ pub(crate) fn agent() -> ureq::Agent {
         .into()
 }
 
-/// Download and verify the pinned sources, then convert them. Blocking network
-/// I/O: run on a background thread.
-pub fn download() -> Result<Vec<Resource>> {
+/// Download and verify the pinned sources. Blocking network I/O: run on a
+/// background thread. Cache the result with [`save`], then [`convert`] it.
+pub fn download() -> Result<Vec<(String, String)>> {
     let agent = agent();
     let mut sources = Vec::with_capacity(FILES.len());
     for (name, hash) in FILES {
@@ -218,7 +218,7 @@ pub fn download() -> Result<Vec<Resource>> {
             .map_err(|_| ShieldsError(format!("scriptlet library {name}: not UTF-8")))?;
         sources.push(((*name).to_owned(), text));
     }
-    convert(&sources)
+    Ok(sources)
 }
 
 fn verify(name: &str, bytes: &[u8], expected: &str) -> Result<()> {
@@ -242,32 +242,68 @@ fn hex(bytes: &[u8]) -> String {
 
 // ---------------------------------------------------------------- cache
 
+/// The cache holds the verified raw sources, not the converted resources:
+/// a same-user attacker can rewrite a stored hash but not the SHA-256 pins
+/// compiled into this binary, so `load` re-checks every file against [`FILES`]
+/// and converts in-process (about 3 ms).
 #[derive(Serialize, Deserialize)]
 struct CacheFile {
     id: String,
-    resources: Vec<Resource>,
+    sources: Vec<(String, String)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests pin a small library instead of the real one.
+    static PIN_OVERRIDE: std::cell::RefCell<Option<Vec<(String, String)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// (file name, SHA-256) pairs the cache must match.
+fn pins() -> Vec<(String, String)> {
+    #[cfg(test)]
+    if let Some(pins) = PIN_OVERRIDE.with(|pins| pins.borrow().clone()) {
+        return pins;
+    }
+    FILES
+        .iter()
+        .map(|(name, hash)| ((*name).to_owned(), (*hash).to_owned()))
+        .collect()
 }
 
 fn cache_path(config: &ShieldsConfig) -> PathBuf {
     config.data_dir.join(CACHE_FILE)
 }
 
-/// The cached library, or `None` if absent, unreadable or for another pin.
+/// The cached library, or `None` if absent, unreadable, for another pin, or if
+/// any source no longer matches its pinned SHA-256 (treated as missing, so it
+/// is downloaded again).
 pub fn load(config: &ShieldsConfig) -> Option<Vec<Resource>> {
     let bytes = fs::read(cache_path(config)).ok()?;
     let cache: CacheFile = serde_json::from_slice(&bytes).ok()?;
-    (cache.id == LIBRARY_ID && !cache.resources.is_empty()).then_some(cache.resources)
+    if cache.id != LIBRARY_ID {
+        return None;
+    }
+    let mut sources = Vec::new();
+    for (name, hash) in pins() {
+        let (_, text) = cache.sources.iter().find(|(file, _)| *file == name)?;
+        verify(&name, text.as_bytes(), &hash).ok()?;
+        sources.push((name, text.clone()));
+    }
+    let resources = convert(&sources).ok()?;
+    (!resources.is_empty()).then_some(resources)
 }
 
-pub fn save(config: &ShieldsConfig, resources: &[Resource]) -> io::Result<()> {
+/// Cache verified sources (as returned by [`download`]).
+pub fn save(config: &ShieldsConfig, sources: &[(String, String)]) -> io::Result<()> {
     #[derive(Serialize)]
     struct Out<'a> {
         id: &'a str,
-        resources: &'a [Resource],
+        sources: &'a [(String, String)],
     }
     let bytes = serde_json::to_vec(&Out {
         id: LIBRARY_ID,
-        resources,
+        sources,
     })
     .map_err(io::Error::other)?;
     fs::create_dir_all(&config.data_dir)?;

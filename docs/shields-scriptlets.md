@@ -16,7 +16,7 @@ those rules matched but produced no script.
 | Commit | `107ff911f2c091fb38ef9b3d3c7e84e2d0eb18fa` (`UBO_COMMIT`) |
 | Files | `src/js/**` listed below, fetched from `raw.githubusercontent.com` at that commit |
 | Licence | GPL-3.0-or-later (uBO scriptlets are GPL-3.0). Manul only downloads them at run time and does not ship them in the repository or installer; any redistribution of the cached/converted text carries the GPL. |
-| Cache id | `ubo-1.77.4-107ff911f2c0-v1` (`LIBRARY_ID`); a cache written for another id is ignored |
+| Cache id | `ubo-1.77.4-107ff911f2c0-v2` (`LIBRARY_ID`); a cache written for another id is ignored |
 
 ## Integrity
 
@@ -68,9 +68,12 @@ scriptlets. Bumping uBO means changing `UBO_VERSION`, `UBO_COMMIT`,
 
 1. `Shields::download_lists` (background thread) downloads the filter lists and,
    if no cache exists, the pinned library (`library::download`), then converts
-   it (`library::convert`) to adblock-rust `Resource`s and caches it as
-   `scriptlets.cache` next to the filter cache. The cache is reused until the
-   pin changes: there is **no** periodic refresh of the library.
+   it (`library::convert`) to adblock-rust `Resource`s. v0.1.9: the cache
+   `scriptlets.cache` (next to the filter cache) holds the **verified raw
+   sources**, and every load re-hashes each file against the compiled-in `FILES`
+   pins before converting, so a cache edited on disk is treated as missing and
+   downloaded again. The cache is reused until the pin changes: there is **no**
+   periodic refresh of the library.
 2. `Shields::new` loads the cache; `Engine::use_resources` gives the engine the
    scriptlets. After a list update the resources are re-applied to the new engine.
 3. A failed download writes `scriptlets.failed`; for 24 h that stops the missing

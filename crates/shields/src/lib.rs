@@ -496,11 +496,13 @@ pub fn download_lists(config: &ShieldsConfig, cached: &[String]) -> Result<ListU
     // The scriptlet library is pinned: reuse the cache, download only when it
     // is missing. A failure leaves the lists usable and is retried next time.
     let resources = library::load(config).or_else(|| match library::download() {
-        Ok(resources) => {
-            if let Err(error) = library::save(config, &resources) {
+        Ok(sources) => {
+            if let Err(error) = library::save(config, &sources) {
                 eprintln!("Manul Shields scriptlet cache: {error}");
             }
-            Some(resources)
+            library::convert(&sources)
+                .map_err(|error| eprintln!("Manul Shields scriptlets: {error}"))
+                .ok()
         }
         Err(error) => {
             eprintln!("Manul Shields scriptlets: {error}");
