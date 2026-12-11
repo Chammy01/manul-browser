@@ -241,6 +241,17 @@ impl TabView {
         self.run_password_script(&script)
     }
 
+    /// v0.2.2 CONTRACT: fill the new-password fields of the top-frame signup
+    /// or change-password form at `expected_origin` with `password`.
+    /// Skips fields that already hold text typed by the user (fields this
+    /// function filled earlier may be replaced, which makes a retry work),
+    /// never touches `current-password` fields, and reports the outcome
+    /// asynchronously as `TabEvent::SignupFillResult`.
+    pub fn fill_new_password(&self, expected_origin: &str, password: &SecretString) -> Result<()> {
+        let _ = (expected_origin, password);
+        Err(engine_error("Signup password fill is not implemented yet."))
+    }
+
     /// Consume a password submitted by the internal passwords document.
     pub fn take_password_edit(&self, request: &str) -> Option<SecretString> {
         let mut edit = self.autofill.edit.borrow_mut();

@@ -1520,7 +1520,10 @@ impl Browser {
                 return self.site_event(window, id, event);
             }
             TabEvent::Download(event) => return self.download_event(window, id, event),
-            event @ (TabEvent::LoginFormSeen { .. } | TabEvent::LoginSubmitted { .. }) => {
+            event @ (TabEvent::LoginFormSeen { .. }
+            | TabEvent::LoginSubmitted { .. }
+            | TabEvent::SignupFormSeen { .. }
+            | TabEvent::SignupFillResult { .. }) => {
                 return self.passwords_event(window, id, event);
             }
             event @ TabEvent::MediaChanged { .. } => return self.media_event(window, id, event),

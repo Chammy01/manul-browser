@@ -263,6 +263,31 @@ pub struct Bounds {
     pub height: u32,
 }
 
+/// v0.2.2 CONTRACT: what a signup / change-password form tells Manul so a
+/// suitable password can be generated. Validated numbers only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SignupConstraints {
+    /// Visible, empty-or-ours new-password fields on the form (1..=4).
+    pub fields: u8,
+    /// Largest `minlength` among those fields, if any.
+    pub min_length: Option<u32>,
+    /// Smallest `maxlength` among those fields, if any.
+    pub max_length: Option<u32>,
+}
+
+/// v0.2.2 CONTRACT: outcome of a `TabView::fill_new_password` attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignupFillStatus {
+    /// Every targeted field accepted the value (`checkValidity()` passed).
+    Filled,
+    /// A field's `pattern`/length rules rejected the value. The app may call
+    /// `fill_new_password` once more (the page script replaces only the
+    /// fields it filled itself) before telling the user.
+    Invalid,
+    /// No fillable new-password field (all non-empty, hidden, or gone).
+    NoField,
+}
+
 /// Events a tab reports back. Delivered on the UI thread.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TabEvent {
@@ -308,6 +333,18 @@ pub enum TabEvent {
         origin: String,
         username: String,
         password: SecretString,
+    },
+    /// v0.2.2 CONTRACT (signup suggestions): the top frame has a signup or
+    /// change-password form with new-password fields (origin as for
+    /// `LoginFormSeen`). Never carries page text, only validated numbers.
+    SignupFormSeen {
+        origin: String,
+        constraints: SignupConstraints,
+    },
+    /// v0.2.2 CONTRACT: result of the latest `TabView::fill_new_password`.
+    SignupFillResult {
+        origin: String,
+        status: SignupFillStatus,
     },
     /// The page's video state changed.
     MediaChanged {
