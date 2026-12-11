@@ -251,25 +251,80 @@ limitation uBlock-style per-frame document-start injection has here).
 
 ## Release procedure for a refreshed library
 
-Offline, with the release key file (a path only; the key contents are never
-printed by the tool and the file is never committed):
+The release flow is automated in `tools/installer/build.ps1`; the full
+checklist is [release-procedure.md](release-procedure.md). The single source
+of truth for the pin is `tools/installer/scriptlets-pin.json`
+(`ubo_version`, `commit`, `sequence`). Every release must attach
+`scriptlets-manifest.json` **and** `scriptlets-manifest.json.sig` as GitHub
+release assets: the app fetches them from
+`releases/latest/download/…`, so a latest release without them breaks the
+refresh (installs keep failing closed on the built-in pin) until fixed.
 
-```
-cargo run --release --locked -p manul --example release_sign -- manifest <ubo-version> <commit> <next-sequence> scriptlets-manifest.json scriptlets-manifest.json.sig <path-to-key-file>
-cargo run --release --locked -p manul --example release_sign -- manifest-verify scriptlets-manifest.json scriptlets-manifest.json.sig <public-key-base64>
+```powershell
+# Carry the currently published manifest byte-for-byte (default; the pin
+# sequence must equal the published sequence):
+pwsh tools/installer/build.ps1 -SigningKey <path-to-key-file> `
+  -ScriptletsMode Carry [-PreviousManifestDir <offline-dir>] [-Force]
+
+# Or generate and sign a new manifest (pin sequence must be strictly
+# greater than the published sequence and >= MIN_MANIFEST_SEQUENCE):
+pwsh tools/installer/build.ps1 -SigningKey <path-to-key-file> `
+  -ScriptletsMode Generate [-PreviousManifestDir <offline-dir>] [-Force]
 ```
 
-The tool downloads the files the converter needs from
-`raw.githubusercontent.com` at `<commit>`, hashes them, writes the manifest
-with the next `sequence` (strictly greater than the currently published
-one), and signs its exact bytes. Publish both files as assets on the
-latest GitHub release (the URLs above point at `releases/latest/download/…`;
-if the latest release is an app release without these assets, the fetch
-fails closed and installs keep the pin). Sequence numbers only ever move
-forward; a mistaken manifest is superseded by a higher sequence, never
-edited in place. To retire a compromised library, publish a fixed library
-with a higher sequence and/or raise `MIN_MANIFEST_SEQUENCE` in a new app
-release.
+* **Carry** downloads or copies (from `-PreviousManifestDir`) the published
+  manifest+signature over HTTPS with the manifest size caps (64 KiB / 256 B),
+  verifies them against the trusted keys parsed from
+  `crates/app/src/update_keys.rs`, checks the sequence against the pin, and
+  copies the exact bytes (asserted by hash; never re-signed or rewritten).
+* **Generate** first derives the key's public key via
+  `release_sign pubkey <key-path>`, refuses to sign with a key that is not a
+  trusted `CURRENT`/`NEXT` key, checks the sequence rules above, then runs
+  `release_sign manifest <ubo-version> <commit> <sequence> <out.json>
+  <out.sig> <key-path>` (same flow as before: downloads the files the
+  converter needs from `raw.githubusercontent.com` at `<commit>`, hashes
+  them, writes and signs the manifest). `-AllowFirstManifest` permits
+  sequence 1 when no published manifest is reachable yet.
+  `release_sign manifest ... --from-dir <dir>` reads the listed files from a
+  local directory instead (offline tests/fixtures; escaping paths rejected).
+* **Skip** (`-ScriptletsMode Skip` / `-NoScriptlets`) produces no manifest
+  assets and is refused when `-RequireSignature` is true.
+* One-off `-ScriptletsUbo` / `-ScriptletsCommit` / `-ScriptletsSequence`
+  overrides are printed as WARNING lines and are never written back to
+  `scriptlets-pin.json`.
+* Outputs are staged in a fresh temp directory beside `-OutDir` and only
+  moved in (`.sig` second) after every check passes; on any failure the
+  staging directory and any manifest files created by that run are removed.
+  Existing manifest files in `-OutDir` are never overwritten without
+  `-Force`. The manifest files are **not** listed in `SHA256SUMS.txt` (they
+  have their own signature domain).
+* The signing key is only ever passed as a *path*: `build.ps1` never opens,
+  reads, hashes, prints or copies it (enforced by a static check in
+  `tools/installer/test-release-scripts.ps1`).
+* After publishing, verify the release from the downloaded assets:
+
+```powershell
+pwsh tools/installer/verify-release.ps1 -Tag vX.Y.Z
+```
+
+This downloads all assets with `gh release download` into fresh temp
+directories (up to 3 attempts), checks every `SHA256SUMS.txt` hash, verifies
+`SHA256SUMS.txt.sig` and the manifest signature against the trusted keys,
+requires the manifest assets, byte-compares `-DistDir` when given, and (only
+when the tag is the latest release) byte-compares the live
+`releases/latest/download/scriptlets-manifest.json`.
+
+Sequence numbers only ever move forward; a mistaken manifest is superseded
+by a higher sequence, never edited in place. To retire a compromised
+library, publish a fixed library with a higher sequence and/or raise
+`MIN_MANIFEST_SEQUENCE` in a new app release.
+
+Test hook (never for a real release): with `-TestMode`, `build.ps1` and
+`verify-release.ps1` honor `MANUL_TEST_TRUSTED_KEYS` (comma-separated
+throwaway public keys) instead of `update_keys.rs`, skip Inno Setup/CFG,
+and accept `-ReleaseSignExe`. `tools/installer/test-release-scripts.ps1`
+exercises all of the above offline with throwaway keys and a fixture uBO
+directory.
 
 ## Verification
 
