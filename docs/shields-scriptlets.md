@@ -64,6 +64,77 @@ scriptlets. Bumping uBO means changing `UBO_VERSION`, `UBO_COMMIT`,
 | `resources/utils.js` | `9d8781cc4ae1e16aa5330f18377addcbd2cd8f67d86edc20136f73df5ac2e40d` |
 | `resources/vod.js` | `8de2a299d79f51336ebaa5ac66c2c8f73e0ca34dfe562e1e18da557d0b594899` |
 
+## Signed-manifest refresh (v0.2.0)
+
+The built-in pin above is the baseline (manifest sequence 0). Between Manul
+releases the library can be refreshed from a **signed manifest**, so a newer
+uBO library (or fixed hashes for a re-rolled upstream file) reaches installs
+without an app update.
+
+| | |
+| :--- | :--- |
+| Manifest | `scriptlets-manifest.json` at `https://github.com/Chammy01/manul-browser/releases/latest/download/scriptlets-manifest.json` |
+| Signature | `scriptlets-manifest.json.sig` alongside it (same URL pattern) |
+| Source files | `https://raw.githubusercontent.com/gorhill/uBlock/<commit>/src/js/<path>` per file |
+
+Manifest format (schema 1; unknown fields are refused):
+
+```json
+{"schema":1,"sequence":17,"ubo_version":"1.78.0",
+ "commit":"0123456789abcdef0123456789abcdef01234567",
+ "created":"2026-01-01T00:00:00Z",
+ "files":[{"path":"resources/set-constant.js","sha256":"<64 lowercase hex>"}]}
+```
+
+Limits: at most 64 files, each at most the existing 2 MiB, manifest at most
+64 KiB, signature at most 256 bytes. Paths must be relative `src/js/` paths
+ending in `.js` with no empty, `.` or `..` segments, backslashes or colons;
+duplicate paths, a non-40-hex `commit`, or a non-64-hex `sha256` reject the
+whole manifest. The file set may change between manifests (the converter is
+fed exactly the listed files), so a newer uBO that moves/renames scriptlets
+can be adopted by publishing a new manifest — no Manul release needed.
+
+Trust model: the manifest is detached-signed (Ed25519, `manul-sig-v1` line
+format, domain `manul-scriptlets-manifest-v1\n` so a release-checksum
+signature never verifies a manifest) and verified against the **same**
+built-in public keys the updater trusts (`CURRENT` and `NEXT` in
+`crates/app/src/update_keys.rs`). The app passes the verifier into shields
+(`library::ManifestVerifier`); shields holds no keys itself. HTTPS only:
+the refresh agent is `https_only`, the initial URLs are constants, and
+every URL in each redirect chain (final included) must be https on an
+allowlisted host (`github.com` / `objects.githubusercontent.com` /
+`release-assets.githubusercontent.com` for the manifest, 
+`raw.githubusercontent.com` for sources) before the body is read.
+
+Flow (background list-refresh thread, at most once every 7 days; a failure
+backs off 24 h via the existing `scriptlets.failed` marker):
+
+1. Fetch manifest + signature (caps above); verify the signature; only then
+   parse/validate the manifest.
+2. Require `sequence` strictly greater than the active library's sequence
+   **and** at least the compiled-in floor (`MIN_MANIFEST_SEQUENCE`, currently
+   1, so the built-in pin at sequence 0 is the baseline). A replayed or
+   rolled-back manifest is refused. Note the floor is compiled in: raising
+   it in a future release retires older manifests even if a cache is wiped.
+3. Download every listed file at the manifest commit, verify each SHA-256,
+   and convert the **whole** library with the existing converter.
+4. Only if everything succeeded, atomically swap the cache: write the new
+   cache (sources **plus the manifest and signature**) to a temp file,
+   fsync, rename the old cache to `scriptlets.cache.prev`, rename the temp
+   into place. Any failure leaves the active library untouched.
+
+On load, caches are tried in order: `scriptlets.cache`, then
+`scriptlets.cache.prev`, then (via the normal download path) the built-in
+pin, then no scriptlets. A pinned cache behaves exactly as before. A
+refreshed cache re-verifies its stored manifest signature and re-hashes
+every source against the signed manifest on each load, so an edited cache
+falls back to `.prev`/pin instead of running tampered scriptlets. Settings
+→ Filter lists shows the provenance (`library::version_label`, e.g.
+"uBlock Origin 1.78.0 (signed manifest, sequence 3)").
+
+Signing/publishing a manifest is a release-time, offline-key procedure —
+see "Release procedure" below. Nothing is published by the app itself.
+
 ## How it works
 
 1. `Shields::download_lists` (background thread) downloads the filter lists and,
@@ -72,8 +143,10 @@ scriptlets. Bumping uBO means changing `UBO_VERSION`, `UBO_COMMIT`,
    `scriptlets.cache` (next to the filter cache) holds the **verified raw
    sources**, and every load re-hashes each file against the compiled-in `FILES`
    pins before converting, so a cache edited on disk is treated as missing and
-   downloaded again. The cache is reused until the pin changes: there is **no**
-   periodic refresh of the library.
+   downloaded again. v0.2.0 adds the signed-manifest refresh above: the cache
+   it writes holds sources plus the signed manifest, loads re-verify both
+   (falling back to `.prev`, then the pin), and a due refresh runs after the
+   lists download, at most weekly.
 2. `Shields::new` loads the cache; `Engine::use_resources` gives the engine the
    scriptlets. After a list update the resources are re-applied to the new engine.
 3. A failed download writes `scriptlets.failed`; for 24 h that stops the missing
@@ -138,6 +211,66 @@ request is held, so every page with a site script (YouTube) hung at
 `about:blank`. The cost of not holding: if the registration loses the race with
 the network, the first load falls back to the late injection.
 
+Whether the late injection may be skipped is decided by the pure
+`coverage_decision` in `docscript.rs` (covered / not covered / registration
+lost the race / navigation moved on). Covered means a registration for this
+host and this navigation completed **before the document was created**,
+tracked with the `ContentLoading` boundary: a registration that completes
+after the document exists applies only to future documents, so the late
+injection still runs for this one. (Before this fix, merely having a
+completed registration suppressed the late injection even when it had lost
+that race.)
+
+### youtube-nocookie.com and embeds
+
+Direct visits to `youtube-nocookie.com` / `www.youtube-nocookie.com` are
+covered: filter-list rules target youtube.com hosts (which do not match the
+nocookie host), so `page_cosmetics` merges in what Shields computes for the
+same path on `www.youtube.com` (`youtube_alias_url`, scoped to exactly those
+two hosts; lookalikes such as `youtube-nocookie.com.evil.example` are not
+aliased). The document-start wrapper still gates on the actual nocookie
+host and on the top frame, and per-site Shields state, private windows and
+strict mode apply exactly as for youtube.com, because the script is chosen
+through the same `document_script` hook.
+
+Embedded players (`youtube-nocookie.com/embed/…` or `youtube.com/embed/…`
+inside a frame of another site) are **not** covered. Spike findings from the
+`webview2-com` 0.39 bindings: `ICoreWebView2Frame` through `ICoreWebView2Frame6`
+offer no `AddScriptToExecuteOnDocumentCreated` — the frame interfaces have
+`NavigationStarting`/`ContentLoading`/`ExecuteScript` (late, async; the
+document may already have run the player code that reads
+`ytInitialPlayerResponse`) but no document-start registration. The only
+document-start API is tab-level on `ICoreWebView2`, which does run in all
+frames; using it for embeds would mean registering YouTube scriptlets on
+every Shields-enabled page, precomputing the script text before the embed
+URL (path-dependent rules) is known, and hoping a registration issued from a
+frame's `NavigationStarting` beats that frame's document creation. That is
+neither clean nor bounded, so embeds keep the documented limitation: the
+player in another site's page gets no YouTube scriptlets (the same known
+limitation uBlock-style per-frame document-start injection has here).
+
+## Release procedure for a refreshed library
+
+Offline, with the release key file (a path only; the key contents are never
+printed by the tool and the file is never committed):
+
+```
+cargo run --release --locked -p manul --example release_sign -- manifest <ubo-version> <commit> <next-sequence> scriptlets-manifest.json scriptlets-manifest.json.sig <path-to-key-file>
+cargo run --release --locked -p manul --example release_sign -- manifest-verify scriptlets-manifest.json scriptlets-manifest.json.sig <public-key-base64>
+```
+
+The tool downloads the files the converter needs from
+`raw.githubusercontent.com` at `<commit>`, hashes them, writes the manifest
+with the next `sequence` (strictly greater than the currently published
+one), and signs its exact bytes. Publish both files as assets on the
+latest GitHub release (the URLs above point at `releases/latest/download/…`;
+if the latest release is an app release without these assets, the fetch
+fails closed and installs keep the pin). Sequence numbers only ever move
+forward; a mistaken manifest is superseded by a higher sequence, never
+edited in place. To retire a compromised library, publish a fixed library
+with a higher sequence and/or raise `MIN_MANIFEST_SEQUENCE` in a new app
+release.
+
 ## Verification
 
 * `cargo test -p manul-shields`: converter (both registration styles, class
@@ -147,7 +280,17 @@ the network, the first load falls back to the late injection.
   injected from trusted ones (also after serialize/deserialize), withheld in
   strict mode, unrelated hosts unaffected; per-selector CSS with procedural
   selectors mixed in; hostname normalization (`t.co` vs `ggpht.com`,
-  `googleusercontent.com`, `microsoft.com`).
+  `googleusercontent.com`, `microsoft.com`); signed-manifest validation
+  (file-count/size/hex/path-traversal/duplicate limits), signature
+  accept/reject (wrong key, tampered manifest/signature, cross-domain),
+  sequence/floor rules, https allowlists, weekly schedule with 24 h failure
+  backoff, atomic swap with hash-mismatch and conversion-failure rollback,
+  `.prev` then pin fallback at load, pinned-cache compatibility, and direct
+  youtube-nocookie visits receiving the youtube.com scriptlet set.
+* `cargo test -p manul-engine docscript`: the late-injection coverage
+  decision (covered / not covered / lost the race / navigation moved on).
+* `cargo test -p manul --example release_sign`: manifest sign/verify round
+  trip with a throwaway in-test key.
 * `cargo test -p manul-shields downloads_real_lists -- --ignored` (network):
   real lists plus the real pinned library; asserts a YouTube script with the
   trusted rules (and without them in strict mode), avatars and profile photos
