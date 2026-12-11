@@ -1,7 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-64 21 640 640" width="640" height="640">
  <title>Manul</title>
- <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2D5B8A"/><stop offset="1" stop-color="#111520"/></linearGradient></defs>
- <rect width="512" height="512" fill="url(#bg)"/>
+ <g transform="translate(256 341) scale(1.12) translate(-256 -341)">
  <path d="M0 512L0 350C10 332 22 316 33 303C24 280 22 262 23 244C24 210 38 186 62 179C90 172 125 186 147 197C175 182 215 170 256 170C297 170 337 182 365 197C387 186 422 172 450 179C474 186 488 210 489 244C490 262 488 280 479 303C490 316 502 332 512 350L512 512Z" fill="#4C586B"/>
  <path d="M0 375C25 358 55 344 77 336C87 332 95 336 95 345C96 351 92 355 86 358C60 372 24 405 0 450Z" fill="#111520"/>
  <path d="M512 375C487 358 457 344 435 336C425 332 417 336 417 345C416 351 420 355 426 358C452 372 488 405 512 450Z" fill="#111520"/>
@@ -13,4 +12,5 @@
  <path d="M229.16 344.2C227.94 335.66 236.48 332 245.02 332L266.98 332C275.52 332 284.06 335.66 282.84 344.2C281.62 353.96 270.64 362.5 263.32 367.38L248.68 367.38C241.36 362.5 230.38 353.96 229.16 344.2Z" fill="#111520"/>
  <path d="M245 364H267V384H245Z" fill="#111520"/>
   <path d="M232 406L256 384L280 406" fill="none" stroke="#111520" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+ </g>
 </svg>

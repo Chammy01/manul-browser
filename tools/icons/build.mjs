@@ -1,6 +1,9 @@
 // Builds assets/manul.ico and assets/manul-private.ico (PNG-compressed entries).
 // Sizes 16/24 from src/*-16, 32 from src/*-32, 48+ from the masters.
 // Usage: node tools/icons/build.mjs   (resvg is installed outside the repo, see render-sheet.mjs)
+// The square masters/src icons have a transparent background: the cat paths sit in a
+// `scale(1.12)` group about (256, 341) inside a 640x640 viewBox ("-64 21 640 640"),
+// leaving ~5% transparent padding at the sides and more above/below (square canvas).
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
