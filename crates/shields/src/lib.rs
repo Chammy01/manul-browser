@@ -251,11 +251,31 @@ impl Shields {
 
     pub fn page_cosmetics(&self, url: &str) -> PageCosmetics {
         let resources = self.engine.url_cosmetic_resources(url);
-        PageCosmetics {
+        let mut page = PageCosmetics {
             css: hide_css(resources.hide_selectors),
             script: Some(resources.injected_script).filter(|script| !script.is_empty()),
             generichide: resources.generichide,
+        };
+        // Direct visits to youtube-nocookie.com: the filter lists target
+        // youtube.com hosts, which do not match the nocookie host, so merge
+        // in what Shields would compute for the same path on www.youtube.com.
+        // Scoped to exactly the two nocookie hosts (see `youtube_alias_url`).
+        if let Some(aliased) = youtube_alias_url(url) {
+            let alt = self.engine.url_cosmetic_resources(&aliased);
+            page.generichide = page.generichide || alt.generichide;
+            if page.script.is_none() {
+                page.script =
+                    Some(alt.injected_script).filter(|script| !script.is_empty());
+            }
+            let alt_css = hide_css(alt.hide_selectors);
+            for line in alt_css.lines() {
+                if !page.css.lines().any(|existing| existing == line) {
+                    page.css.push_str(line);
+                    page.css.push('\n');
+                }
+            }
         }
+        page
     }
 
     /// Generic hiding for class names / ids observed in the DOM. Returns CSS
@@ -264,11 +284,18 @@ impl Shields {
         let mut cached = self.exceptions.borrow_mut();
         if cached.as_ref().is_none_or(|(page, _)| page != url) {
             let resources = self.engine.url_cosmetic_resources(url);
+            let mut generichide = resources.generichide;
+            let mut exceptions = resources.exceptions;
+            if let Some(aliased) = youtube_alias_url(url) {
+                let alt = self.engine.url_cosmetic_resources(&aliased);
+                generichide = generichide || alt.generichide;
+                exceptions.extend(alt.exceptions);
+            }
             *cached = Some((
                 url.to_owned(),
                 GenericExceptions {
-                    generichide: resources.generichide,
-                    exceptions: resources.exceptions,
+                    generichide,
+                    exceptions,
                 },
             ));
         }
@@ -304,6 +331,24 @@ impl Shields {
         self.exceptions.borrow_mut().take();
         Ok(())
     }
+}
+
+/// The same URL on `www.youtube.com`, when `url` is a direct
+/// youtube-nocookie.com visit (bare host or `www.`). Filter-list rules are
+/// written for youtube.com hosts and do not match the nocookie host, so
+/// direct visits borrow the youtube.com cosmetic/scriptlet set for the same
+/// path. Every other host — including lookalikes such as
+/// `youtube-nocookie.com.evil.example` — is left alone.
+fn youtube_alias_url(url: &str) -> Option<String> {
+    let parsed = Url::parse(url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let host = host.trim_end_matches('.');
+    if host != "youtube-nocookie.com" && host != "www.youtube-nocookie.com" {
+        return None;
+    }
+    let mut aliased = parsed;
+    aliased.set_host(Some("www.youtube.com")).ok()?;
+    Some(aliased.to_string())
 }
 
 fn count_rules(text: &str) -> usize {

@@ -330,6 +330,50 @@ fn strict_mode_withholds_trusted_scriptlets() {
     assert!(script(&shields, "https://trusted.example/").contains("fromTrusted"));
 }
 
+fn youtube_shields(dir: &tempfile::TempDir) -> crate::Shields {
+    let config = config(dir);
+    save(&config, &pin_mini()).unwrap();
+    let mut shields = crate::Shields::new(config.clone());
+    let update = crate::ListUpdate::prepare(
+        &config,
+        &[(YOUTUBE_RULES, false)],
+        Vec::new(),
+        std::time::SystemTime::now(),
+        None,
+    );
+    shields.install_update(update).unwrap();
+    shields
+}
+
+#[test]
+fn youtube_nocookie_direct_visits_get_youtube_scriptlets() {
+    let dir = tempfile::tempdir().unwrap();
+    let shields = youtube_shields(&dir);
+    for url in [
+        "https://www.youtube-nocookie.com/watch?v=x",
+        "https://youtube-nocookie.com/watch?v=x",
+        "https://WWW.YouTube-NoCookie.com/embed/abc",
+    ] {
+        let text = script(&shields, url);
+        assert!(text.contains("jsonPrune"), "{url}: {text}");
+        assert!(text.contains("playerResponse.adPlacements"), "{url}: {text}");
+    }
+    // Lookalikes and other hosts are not aliased.
+    for url in [
+        "https://www.youtube-nocookie.com.evil.example/",
+        "https://notyoutube-nocookie.com/",
+        "https://youtube-nocookie.com.evil.example/watch",
+        "https://example.com/",
+    ] {
+        assert_eq!(script(&shields, url), "", "{url}");
+    }
+    assert_eq!(
+        crate::youtube_alias_url("https://youtube-nocookie.com/embed/x?a=1#t"),
+        Some("https://www.youtube.com/embed/x?a=1#t".into())
+    );
+    assert_eq!(crate::youtube_alias_url("https://example.com/"), None);
+}
+
 #[test]
 fn only_first_party_ubo_lists_are_trusted() {
     let trusted: Vec<&str> = crate::DEFAULT_LISTS
