@@ -95,22 +95,37 @@ Release notes: [`docs/release-notes-v0.2.2.md`](docs/release-notes-v0.2.2.md).
 
 ## Saved passwords
 
-Saved passwords are encrypted with AES-256-GCM under a random vault key. That key is wrapped by a
-secret that only a Windows Hello approval can produce, and each password is bound to its site and
-username. After you approve Windows Hello once, the key stays in memory for 5 minutes of inactivity,
-and locks at once when Windows locks (Win+L).
-The Passwords page can also generate strong passwords (length and character classes, no unlock needed), export all saved passwords to a plaintext CSV after a fresh Windows Hello prompt (formula-looking fields are apostrophe-prefixed so spreadsheets cannot execute them, and Manul's importer reverses that), and check locally for weak or reused passwords.
-Manul v0.1.9 and earlier cannot open a profile that v0.1.10 has used (the database schema changed again), and
-Manul v0.1.8 and earlier also cannot read passwords after the Windows Hello upgrade. Without Windows Hello on the PC, passwords stay protected by your Windows account only (any program
-running as you can read them), and Manul upgrades them the first time you use Windows Hello for
-Reveal, Copy, Edit or Import.
+**How they are protected**
+- Passwords are encrypted with AES-256-GCM under a random vault key, and each one is bound to its
+  site and username.
+- The vault key is wrapped by a secret that only a Windows Hello approval can produce.
+- After one approval the key stays in memory for 5 minutes of inactivity, and locks at once when
+  Windows locks (Win+L).
+- Without Windows Hello on the PC, passwords are protected by your Windows account only (any program
+  running as you can read them). Manul upgrades them the first time you use Windows Hello for
+  Reveal, Copy, Edit or Import.
 
-Residual risks: the Windows Hello key belongs to your Windows user profile, not to the Manul program
-file, so a different program running as you can ask Windows to show a Windows Hello prompt for it.
-Manul only prompts after something you did and shows "Waiting for Windows Hello..." while it waits;
-deny any prompt you did not start. Malware that reads Manul's memory while the vault is unlocked can
-also get the key. Resetting Windows Hello or the TPM can make saved passwords unrecoverable (the Passwords
-page has "Reset vault"), so keep your sign-in info somewhere else too.
+**What you can do**
+- Save a password after logging in (never in private windows) and fill it later.
+- On sign-up forms, pick **Suggest a strong password** from the key button.
+- On the Passwords page: generate strong passwords (no unlock needed), check locally for weak or
+  reused ones, import, and export to a plaintext CSV after a fresh Windows Hello prompt. Exported
+  formula-looking fields are apostrophe-prefixed so spreadsheets cannot run them, and Manul's
+  importer reverses that.
+
+**Compatibility**
+- Manul v0.1.9 and earlier cannot open a profile that v0.1.10 or later has used (the database
+  schema changed).
+- Manul v0.1.8 and earlier cannot read passwords after the Windows Hello upgrade.
+
+**Residual risks**
+- The Windows Hello key belongs to your Windows user profile, not to the Manul program file, so
+  another program running as you can ask Windows to show a Windows Hello prompt for it. Manul only
+  prompts after something you did and shows "Waiting for Windows Hello..." while it waits; deny any
+  prompt you did not start.
+- Malware that reads Manul's memory while the vault is unlocked can also get the key.
+- Resetting Windows Hello or the TPM can make saved passwords unrecoverable (the Passwords page has
+  "Reset vault"), so keep your sign-in info somewhere else too.
 
 ## Known limitations
 
