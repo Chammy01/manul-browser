@@ -16,7 +16,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use webview2_com::{
-    AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler, ContentLoadingEventHandler,
     Microsoft::Web::WebView2::Win32::ICoreWebView2,
 };
 use windows::core::HSTRING;
@@ -27,6 +27,13 @@ struct Registered {
     id: String,
     host: String,
     script: String,
+    /// Navigation sequence the registration was made for (reaffirmed when a
+    /// later navigation reuses the identical script).
+    nav: u64,
+    /// The registration completed before that navigation's document was
+    /// created, so the script actually ran in it. A registration that
+    /// completed after `ContentLoading` applies only to future documents.
+    before_doc: bool,
 }
 
 #[derive(Default)]
@@ -34,6 +41,61 @@ struct State {
     /// URL of the main-frame navigation in progress (latest `NavigationStarting`).
     main_url: Option<String>,
     registered: Option<Registered>,
+    /// Incremented at every main-frame `NavigationStarting` (and on clear),
+    /// so completions and coverage can tell which navigation they belong to.
+    nav_seq: u64,
+    /// `nav_seq` whose document has been created (`ContentLoading` seen).
+    doc_boundary_nav: u64,
+}
+
+/// Outcome of asking whether a completed document-start script already ran
+/// in the document a late (post-load) injection would target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Coverage {
+    /// It ran in this document; the late injection must be skipped.
+    Covered,
+    /// No applicable completed registration.
+    NotCovered,
+    /// A registration completed, but only after this document was created:
+    /// it will apply to future documents, not this one, so the late
+    /// injection must still run now.
+    RegistrationLostRace,
+    /// The tab has moved on from the document being asked about (or it is
+    /// not an http(s) document at all).
+    NavigationMovedOn,
+}
+
+/// Inputs to [`coverage_decision`], gathered from `DocScripts` state.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CoverageInput<'a> {
+    pub registered_host: Option<&'a str>,
+    pub registered_nav: u64,
+    pub completed_before_doc: bool,
+    pub current_nav: u64,
+    pub url_host: Option<&'a str>,
+    pub main_host: Option<&'a str>,
+}
+
+/// The late-injection coverage decision, pure so every case is testable
+/// without WebView2. Covered only when a registration for this host and this
+/// navigation completed before the document was created.
+pub(crate) fn coverage_decision(input: &CoverageInput) -> Coverage {
+    let Some(host) = input.url_host else {
+        return Coverage::NotCovered;
+    };
+    if input.main_host != Some(host) {
+        return Coverage::NavigationMovedOn;
+    }
+    let Some(registered_host) = input.registered_host else {
+        return Coverage::NotCovered;
+    };
+    if registered_host != host || input.registered_nav != input.current_nav {
+        return Coverage::NotCovered;
+    }
+    if !input.completed_before_doc {
+        return Coverage::RegistrationLostRace;
+    }
+    Coverage::Covered
 }
 
 /// Per-tab bookkeeping shared by the interception and cosmetic modules.
@@ -88,7 +150,12 @@ impl DocScripts {
             self.clear(core);
             return;
         };
-        self.state.borrow_mut().main_url = Some(url.to_owned());
+        let nav_seq = {
+            let mut state = self.state.borrow_mut();
+            state.nav_seq = state.nav_seq.wrapping_add(1);
+            state.main_url = Some(url.to_owned());
+            state.nav_seq
+        };
         let Some(script) = (hooks.document_script)(url) else {
             remove(core, &mut self.state.borrow_mut());
             return;
@@ -96,11 +163,14 @@ impl DocScripts {
         let script = wrap(&host, &script);
         {
             let mut state = self.state.borrow_mut();
-            if state
-                .registered
-                .as_ref()
-                .is_some_and(|registered| registered.script == script)
+            if let Some(registered) = state.registered.as_mut()
+                && registered.script == script
             {
+                // Identical script already registered: it will run at this
+                // navigation's document creation (registration completed
+                // long before it), so reaffirm coverage for this navigation.
+                registered.nav = nav_seq;
+                registered.before_doc = true;
                 return;
             }
             remove(core, &mut state);
@@ -112,7 +182,8 @@ impl DocScripts {
             move |result, id| {
                 if result.is_ok() {
                     let mut state = this.state.borrow_mut();
-                    let stale = state.main_url.as_deref().and_then(host_of).as_ref() != Some(&host);
+                    let stale = state.nav_seq != nav_seq
+                        || state.main_url.as_deref().and_then(host_of).as_ref() != Some(&host);
                     if stale {
                         // The tab moved on before the registration completed.
                         let _ = unsafe {
@@ -120,11 +191,17 @@ impl DocScripts {
                                 .RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id))
                         };
                     } else {
+                        // Completed before this navigation's document was
+                        // created (`ContentLoading` not seen for it yet)?
+                        // Only then did the script run in this document.
+                        let before_doc = state.doc_boundary_nav != nav_seq;
                         remove(&core_for_handler, &mut state);
                         state.registered = Some(Registered {
                             id,
                             host,
                             script: registered_script,
+                            nav: nav_seq,
+                            before_doc,
                         });
                     }
                 }
@@ -139,19 +216,63 @@ impl DocScripts {
     pub(crate) fn clear(&self, core: &ICoreWebView2) {
         let mut state = self.state.borrow_mut();
         state.main_url = None;
+        state.nav_seq = state.nav_seq.wrapping_add(1);
         remove(core, &mut state);
     }
 
-    /// True when a completed document-start script for `url`'s host is
-    /// registered, so the late (post-load) injection must not run it again.
-    pub(crate) fn covers(&self, url: &str) -> bool {
-        let host = host_of(url);
-        self.state
-            .borrow()
-            .registered
-            .as_ref()
-            .is_some_and(|registered| Some(&registered.host) == host.as_ref())
+    /// The current document of the main navigation was created. Registrations
+    /// completing after this point lose the race for this document (they
+    /// still apply to future documents).
+    pub(crate) fn on_content_loading(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.nav_seq != 0 {
+            state.doc_boundary_nav = state.nav_seq;
+        }
     }
+
+    /// Whether a document-start script already ran in `url`'s document, per
+    /// [`coverage_decision`]; the late injection runs unless `Covered`.
+    pub(crate) fn coverage(&self, url: &str) -> Coverage {
+        let state = self.state.borrow();
+        coverage_decision(&CoverageInput {
+            registered_host: state.registered.as_ref().map(|r| r.host.as_str()),
+            registered_nav: state.registered.as_ref().map_or(0, |r| r.nav),
+            completed_before_doc: state
+                .registered
+                .as_ref()
+                .is_some_and(|r| r.before_doc),
+            current_nav: state.nav_seq,
+            url_host: host_of(url).as_deref(),
+            main_host: state.main_url.as_deref().and_then(host_of).as_deref(),
+        })
+    }
+
+    /// True only when a document-start script already covered `url`'s
+    /// document, so the late (post-load) injection must not run it again.
+    pub(crate) fn covers(&self, url: &str) -> bool {
+        self.coverage(url) == Coverage::Covered
+    }
+}
+
+/// Mark the document-created boundary for the shared `DocScripts` state.
+/// `ContentLoading` fires for the main frame after its document (and any
+/// document-created scripts registered in time) exists.
+pub(crate) fn register(
+    core: &ICoreWebView2,
+    doc_scripts: &Rc<DocScripts>,
+) -> windows::core::Result<()> {
+    let mut token = 0;
+    let doc_scripts = doc_scripts.clone();
+    unsafe {
+        core.add_ContentLoading(
+            &ContentLoadingEventHandler::create(Box::new(move |_, _| {
+                doc_scripts.on_content_loading();
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
+    Ok(())
 }
 
 fn remove(core: &ICoreWebView2, state: &mut State) {
@@ -179,6 +300,68 @@ mod tests {
         assert_eq!(host_of("https://[::1]:3000/"), Some("[::1]".into()));
         assert_eq!(host_of("manul://settings"), None);
         assert_eq!(host_of("file:///C:/x.html"), None);
+    }
+
+    #[test]
+    fn coverage_decision_distinguishes_all_cases() {
+        let covered = CoverageInput {
+            registered_host: Some("www.youtube.com"),
+            registered_nav: 7,
+            completed_before_doc: true,
+            current_nav: 7,
+            url_host: Some("www.youtube.com"),
+            main_host: Some("www.youtube.com"),
+        };
+        assert_eq!(coverage_decision(&covered), Coverage::Covered);
+
+        let no_registration = CoverageInput {
+            registered_host: None,
+            registered_nav: 0,
+            completed_before_doc: false,
+            ..covered
+        };
+        assert_eq!(coverage_decision(&no_registration), Coverage::NotCovered);
+
+        let other_host = CoverageInput {
+            registered_host: Some("example.com"),
+            ..covered
+        };
+        assert_eq!(coverage_decision(&other_host), Coverage::NotCovered);
+
+        let stale_navigation = CoverageInput {
+            registered_nav: 6,
+            ..covered
+        };
+        assert_eq!(coverage_decision(&stale_navigation), Coverage::NotCovered);
+
+        let lost_race = CoverageInput {
+            completed_before_doc: false,
+            ..covered
+        };
+        assert_eq!(
+            coverage_decision(&lost_race),
+            Coverage::RegistrationLostRace,
+            "completed after the document was created: late injection runs"
+        );
+
+        let moved_on = CoverageInput {
+            main_host: Some("example.com"),
+            ..covered
+        };
+        assert_eq!(coverage_decision(&moved_on), Coverage::NavigationMovedOn);
+
+        let cleared = CoverageInput {
+            main_host: None,
+            ..covered
+        };
+        assert_eq!(coverage_decision(&cleared), Coverage::NavigationMovedOn);
+
+        let internal = CoverageInput {
+            url_host: None,
+            main_host: None,
+            ..covered
+        };
+        assert_eq!(coverage_decision(&internal), Coverage::NotCovered);
     }
 
     #[test]
