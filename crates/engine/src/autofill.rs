@@ -321,7 +321,7 @@ impl TabView {
         username: &str,
         password: &SecretString,
     ) -> Result<()> {
-        if login_origin(expected_origin).as_deref() != Some(expected_origin) {
+        if !is_exact_login_origin(expected_origin) {
             return Err(engine_error("Invalid login origin."));
         }
         let script = fill_script(expected_origin, username, password)?;
@@ -335,8 +335,11 @@ impl TabView {
     /// never touches `current-password` fields, and reports the outcome
     /// asynchronously as `TabEvent::SignupFillResult`.
     pub fn fill_new_password(&self, expected_origin: &str, password: &SecretString) -> Result<()> {
-        let _ = (expected_origin, password);
-        Err(engine_error("Signup password fill is not implemented yet."))
+        if !is_exact_login_origin(expected_origin) {
+            return Err(engine_error("Invalid signup origin."));
+        }
+        let script = fill_new_password_script(expected_origin, password)?;
+        self.run_password_script(&script)
     }
 
     /// Consume a password submitted by the internal passwords document.
@@ -368,6 +371,12 @@ impl TabView {
     }
 }
 
+/// The origin a fill may target: it must already be the exact normalized
+/// origin `login_origin` produces (the same round-trip gate as `fill_login`).
+fn is_exact_login_origin(expected_origin: &str) -> bool {
+    login_origin(expected_origin).as_deref() == Some(expected_origin)
+}
+
 fn fill_script(
     origin: &str,
     username: &str,
@@ -378,6 +387,16 @@ fn fill_script(
     serde_json::to_writer(&mut *script, origin).map_err(engine_error)?;
     script.extend_from_slice(b") return; window.__manulFillLogin?.(...");
     serde_json::to_writer(&mut *script, &(username, password.expose())).map_err(engine_error)?;
+    script.extend_from_slice(b"); })()");
+    Ok(script)
+}
+
+fn fill_new_password_script(origin: &str, password: &SecretString) -> Result<Zeroizing<Vec<u8>>> {
+    let mut script =
+        Zeroizing::new(b"(() => { if (window.top !== window || location.origin !== ".to_vec());
+    serde_json::to_writer(&mut *script, origin).map_err(engine_error)?;
+    script.extend_from_slice(b") return; window.__manulFillNewPassword?.(");
+    serde_json::to_writer(&mut *script, password.expose()).map_err(engine_error)?;
     script.extend_from_slice(b"); })()");
     Ok(script)
 }
@@ -416,6 +435,93 @@ mod tests {
         let (user, secret): (&str, String) = serde_json::from_str(payload).unwrap();
         assert_eq!(user, "user");
         assert_eq!(SecretString::new(secret).expose(), password.expose());
+    }
+
+    #[test]
+    fn fill_new_password_script_encodes_every_secret_safely() {
+        let secrets = [
+            "\"\\\n",
+            "</script><script>alert(1)</script>",
+            "// \u{2028}\u{2029} separators",
+            "pässwörd-\u{1f511}",
+            "control\u{1}\u{1f}\tinside",
+            "it's a \"test\" \\ slash/",
+        ];
+        for secret in secrets {
+            let password = SecretString::new(secret.to_owned());
+            let script = fill_new_password_script("https://example.com", &password).unwrap();
+            let script = std::str::from_utf8(&script).unwrap();
+            let payload = script
+                .strip_prefix(
+                    r#"(() => { if (window.top !== window || location.origin !== "https://example.com") return; window.__manulFillNewPassword?.("#,
+                )
+                .unwrap()
+                .strip_suffix("); })()")
+                .unwrap();
+            let parsed: String = serde_json::from_str(payload).unwrap();
+            assert_eq!(parsed, secret, "secret {secret:?} did not round-trip");
+        }
+    }
+
+    #[test]
+    fn fill_new_password_script_keeps_a_hostile_origin_inside_its_string() {
+        let hostile = "https://example.com\");alert(1);//";
+        let password = SecretString::new("pw".into());
+        let script = fill_new_password_script(hostile, &password).unwrap();
+        let script = std::str::from_utf8(&script).unwrap();
+        let rest = script
+            .strip_prefix("(() => { if (window.top !== window || location.origin !== ")
+            .unwrap();
+        let mut stream = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+        let origin: String = stream.next().unwrap().unwrap();
+        assert_eq!(origin, hostile);
+        let tail = &rest[stream.byte_offset()..];
+        assert!(tail.starts_with(r#") return; window.__manulFillNewPassword?.("pw"); })()"#));
+    }
+
+    #[test]
+    fn fill_origins_must_round_trip_exactly() {
+        for accepted in [
+            "https://example.com",
+            "https://a.example.com:8443",
+            "http://localhost:3000",
+        ] {
+            assert!(is_exact_login_origin(accepted), "{accepted}");
+        }
+        for rejected in [
+            "https://example.com:443",
+            "HTTPS://EXAMPLE.COM",
+            "https://example.com/path",
+            "https://example.com\n",
+            "https://example.com\");alert(1);//",
+            "javascript:alert(1)",
+            "http://example.com",
+            "https://manul.localhost",
+            "",
+        ] {
+            assert!(!is_exact_login_origin(rejected), "{rejected:?}");
+        }
+    }
+
+    #[test]
+    fn signup_fill_page_script_reports_and_never_stores_the_secret() {
+        assert!(SCRIPT.contains("Object.defineProperty(window, '__manulFillNewPassword'"));
+        assert!(SCRIPT.contains("manul|signup-result|"));
+        assert!(SCRIPT.contains("manul|signup|"));
+        assert!(SCRIPT.contains("checkValidity()"));
+        // Retries replace only fields the script filled itself.
+        assert!(SCRIPT.contains("filledByUs"));
+        assert!(SCRIPT.contains("WeakSet"));
+        // The secret is never written to an attribute or a page global.
+        assert!(!SCRIPT.contains("setAttribute"));
+        // The pure classifier block stays DOM-free (node suite checks this
+        // too, from the same sliced block).
+        let start = SCRIPT.find("/* PURE-START */").unwrap();
+        let end = SCRIPT.find("/* PURE-END */").unwrap();
+        let pure = &SCRIPT[start..end];
+        assert!(!pure.contains("document"));
+        assert!(!pure.contains("window"));
+        assert!(!pure.contains("location"));
     }
 
     #[test]

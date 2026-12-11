@@ -126,6 +126,49 @@
     window.chrome.webview.postMessage('manul|signup|' +
       JSON.stringify({f: result.fields, min: result.min, max: result.max}));
   };
+  // Fields this script filled itself: a retry may replace only these,
+  // never text the user typed. The WeakSet holds elements, not secrets;
+  // the secret lives only in this call's frame.
+  const filledByUs = new WeakSet();
+  function fillNewPassword(secret) {
+    const reply = (status) => window.chrome.webview.postMessage(
+      'manul|signup-result|' + JSON.stringify({s: status}));
+    if (typeof secret !== 'string' || !secret) {
+      reply('nofield');
+      return;
+    }
+    const inputs = passwordInputs();
+    const result = classifySignup(descriptors(inputs));
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const filled = [];
+    for (const index of result.targets) {
+      const input = inputs[index];
+      if (!input) continue;
+      if ((input.autocomplete || '').toLowerCase().split(/\s+/).includes('current-password')) {
+        continue;
+      }
+      if (input.value && !filledByUs.has(input)) continue;
+      setter.call(input, secret);
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+      input.dispatchEvent(new Event('change', {bubbles: true}));
+      filledByUs.add(input);
+      filled.push(input);
+    }
+    if (!filled.length) {
+      reply('nofield');
+      return;
+    }
+    const valid = filled.every((input) => {
+      try {
+        return input.checkValidity();
+      } catch {
+        return false;
+      }
+    });
+    reply(valid ? 'filled' : 'invalid');
+  }
+  Object.defineProperty(window, '__manulFillNewPassword', {value: fillNewPassword});
+
   const scan = () => {
     if (seenAt !== location.href && password(document)) {
       seenAt = location.href;
@@ -137,7 +180,8 @@
     scan();
     new MutationObserver(scan).observe(document, {
       subtree: true, childList: true, attributes: true,
-      attributeFilter: ['type', 'hidden', 'style', 'class', 'disabled', 'readonly'],
+      attributeFilter: ['type', 'hidden', 'style', 'class', 'disabled', 'readonly',
+        'autocomplete', 'minlength', 'maxlength'],
     });
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', observe, {once: true});
