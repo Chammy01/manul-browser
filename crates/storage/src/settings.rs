@@ -130,6 +130,136 @@ pub struct Settings {
     pub vertical_tabs: bool,
 }
 
+/// v0.2.0 Reader view layout choices, kept apart from `Settings` for the
+/// same reason as `UpdateNotice` (the reader page edits them, Settings does
+/// not). Stored under `reader.` keys; missing or invalid values fall back
+/// per field to `ReaderPrefs::default()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReaderPrefs {
+    /// Font-size step, 0..=4 (the page maps steps to pixel sizes).
+    pub font_step: u8,
+    pub width: ReaderWidth,
+    pub font: ReaderFont,
+    pub theme: ReaderTheme,
+}
+
+pub const READER_FONT_STEP_MAX: u8 = 4;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReaderWidth {
+    Narrow,
+    #[default]
+    Medium,
+    Wide,
+}
+
+impl ReaderWidth {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Narrow => "narrow",
+            Self::Medium => "medium",
+            Self::Wide => "wide",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Some(match key {
+            "narrow" => Self::Narrow,
+            "medium" => Self::Medium,
+            "wide" => Self::Wide,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReaderFont {
+    #[default]
+    Serif,
+    Sans,
+}
+
+impl ReaderFont {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Serif => "serif",
+            Self::Sans => "sans",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Some(match key {
+            "serif" => Self::Serif,
+            "sans" => Self::Sans,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReaderTheme {
+    /// Follows the active Manul theme (the default).
+    #[default]
+    Follow,
+    Light,
+    Sepia,
+    Dark,
+}
+
+impl ReaderTheme {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Follow => "follow",
+            Self::Light => "light",
+            Self::Sepia => "sepia",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Some(match key {
+            "follow" => Self::Follow,
+            "light" => Self::Light,
+            "sepia" => Self::Sepia,
+            "dark" => Self::Dark,
+            _ => return None,
+        })
+    }
+}
+
+impl Default for ReaderPrefs {
+    fn default() -> Self {
+        Self {
+            font_step: 2,
+            width: ReaderWidth::default(),
+            font: ReaderFont::default(),
+            theme: ReaderTheme::default(),
+        }
+    }
+}
+
+impl ReaderPrefs {
+    /// Check values a reader-page change can carry. `Err` is user-facing.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.font_step > READER_FONT_STEP_MAX {
+            return Err("Choose a reader font size from the reader controls.".into());
+        }
+        Ok(())
+    }
+
+    /// Strict wire parsing for a preferences change from the reader page:
+    /// any unknown value is rejected rather than silently defaulted.
+    pub fn from_parts(font_step: u8, width: &str, font: &str, theme: &str) -> Option<Self> {
+        let prefs = Self {
+            font_step,
+            width: ReaderWidth::from_key(width)?,
+            font: ReaderFont::from_key(font)?,
+            theme: ReaderTheme::from_key(theme)?,
+        };
+        prefs.validate().ok().map(|()| prefs)
+    }
+}
+
 /// What the last update check found. Kept apart from `Settings`: the user
 /// does not edit it, so saving settings never overwrites it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -197,6 +327,10 @@ const KEY_NEWTAB_MOTION: &str = "settings.newtab_motion";
 const KEY_SMARTSCREEN: &str = "settings.smartscreen";
 const KEY_REMEMBER_SEARCHES: &str = "settings.remember_searches";
 const KEY_VERTICAL_TABS: &str = "settings.vertical_tabs";
+const KEY_READER_FONT_STEP: &str = "reader.font_step";
+const KEY_READER_WIDTH: &str = "reader.width";
+const KEY_READER_FONT: &str = "reader.font";
+const KEY_READER_THEME: &str = "reader.theme";
 const KEY_UPDATE_LAST: &str = "update.last_check";
 const KEY_UPDATE_AVAILABLE: &str = "update.available";
 const KEY_RESTORE_ONCE: &str = "update.restore_once";
@@ -267,6 +401,45 @@ impl SessionStore {
         settings.remember_searches = self.pref(KEY_REMEMBER_SEARCHES)?.as_deref() != Some("0");
         settings.vertical_tabs = self.pref(KEY_VERTICAL_TABS)?.as_deref() == Some("1");
         Ok(settings)
+    }
+
+    /// Saved reader preferences; missing or invalid values fall back per
+    /// field to `ReaderPrefs::default()` without rewriting the stored value.
+    pub fn reader_prefs(&self) -> Result<ReaderPrefs> {
+        let defaults = ReaderPrefs::default();
+        Ok(ReaderPrefs {
+            font_step: self
+                .pref(KEY_READER_FONT_STEP)?
+                .and_then(|value| value.parse::<u8>().ok())
+                .filter(|step| *step <= READER_FONT_STEP_MAX)
+                .unwrap_or(defaults.font_step),
+            width: self
+                .pref(KEY_READER_WIDTH)?
+                .and_then(|key| ReaderWidth::from_key(&key))
+                .unwrap_or(defaults.width),
+            font: self
+                .pref(KEY_READER_FONT)?
+                .and_then(|key| ReaderFont::from_key(&key))
+                .unwrap_or(defaults.font),
+            theme: self
+                .pref(KEY_READER_THEME)?
+                .and_then(|key| ReaderTheme::from_key(&key))
+                .unwrap_or(defaults.theme),
+        })
+    }
+
+    /// Save reader preferences. Invalid values are rejected before writing.
+    /// This is a user preference, not browsing activity: private windows
+    /// save it too, and it is the only reader-related write anywhere.
+    pub fn set_reader_prefs(&self, prefs: &ReaderPrefs) -> Result<()> {
+        use serde::de::Error as _;
+        prefs
+            .validate()
+            .map_err(|message| crate::StorageError::Json(serde_json::Error::custom(message)))?;
+        self.set_pref(KEY_READER_FONT_STEP, &prefs.font_step.to_string())?;
+        self.set_pref(KEY_READER_WIDTH, prefs.width.key())?;
+        self.set_pref(KEY_READER_FONT, prefs.font.key())?;
+        self.set_pref(KEY_READER_THEME, prefs.theme.key())
     }
 
     pub fn update_notice(&self) -> Result<UpdateNotice> {
@@ -691,6 +864,80 @@ mod tests {
             store.pref(KEY_VERTICAL_TABS).unwrap().as_deref(),
             Some("maybe")
         );
+    }
+
+    #[test]
+    fn reader_prefs_default_and_round_trip() {
+        let store = store();
+        assert_eq!(store.reader_prefs().unwrap(), ReaderPrefs::default());
+        for prefs in [
+            ReaderPrefs {
+                font_step: 0,
+                width: ReaderWidth::Narrow,
+                font: ReaderFont::Sans,
+                theme: ReaderTheme::Dark,
+            },
+            ReaderPrefs {
+                font_step: READER_FONT_STEP_MAX,
+                width: ReaderWidth::Wide,
+                font: ReaderFont::Serif,
+                theme: ReaderTheme::Sepia,
+            },
+            ReaderPrefs::default(),
+        ] {
+            store.set_reader_prefs(&prefs).unwrap();
+            assert_eq!(store.reader_prefs().unwrap(), prefs);
+        }
+        // Saving Settings never touches reader preferences.
+        let prefs = ReaderPrefs {
+            font_step: 4,
+            width: ReaderWidth::Wide,
+            font: ReaderFont::Sans,
+            theme: ReaderTheme::Light,
+        };
+        store.set_reader_prefs(&prefs).unwrap();
+        store.set_settings(&Settings::default()).unwrap();
+        assert_eq!(store.reader_prefs().unwrap(), prefs);
+    }
+
+    #[test]
+    fn reader_prefs_garbage_reads_as_defaults_without_rewriting() {
+        let store = store();
+        store.set_pref(KEY_READER_FONT_STEP, "99").unwrap();
+        store.set_pref(KEY_READER_WIDTH, "enormous").unwrap();
+        store.set_pref(KEY_READER_FONT, "comic").unwrap();
+        store.set_pref(KEY_READER_THEME, "midnight").unwrap();
+        assert_eq!(store.reader_prefs().unwrap(), ReaderPrefs::default());
+        assert_eq!(store.pref(KEY_READER_FONT_STEP).unwrap(), Some("99".into()));
+        assert_eq!(
+            store.pref(KEY_READER_THEME).unwrap(),
+            Some("midnight".into())
+        );
+        // Each field falls back independently: valid stored values survive.
+        store.set_pref(KEY_READER_WIDTH, "wide").unwrap();
+        store.set_pref(KEY_READER_FONT_STEP, "3").unwrap();
+        let prefs = store.reader_prefs().unwrap();
+        assert_eq!(prefs.width, ReaderWidth::Wide);
+        assert_eq!(prefs.font_step, 3);
+        assert_eq!(prefs.font, ReaderPrefs::default().font);
+        assert_eq!(prefs.theme, ReaderPrefs::default().theme);
+    }
+
+    #[test]
+    fn reader_prefs_reject_out_of_range_before_writing() {
+        let store = store();
+        let bad = ReaderPrefs {
+            font_step: READER_FONT_STEP_MAX + 1,
+            ..ReaderPrefs::default()
+        };
+        assert!(bad.validate().is_err());
+        assert!(store.set_reader_prefs(&bad).is_err());
+        assert_eq!(store.pref(KEY_READER_FONT_STEP).unwrap(), None);
+        assert!(ReaderPrefs::from_parts(2, "wide", "sans", "dark").is_some());
+        assert!(ReaderPrefs::from_parts(9, "wide", "sans", "dark").is_none());
+        assert!(ReaderPrefs::from_parts(2, "huge", "sans", "dark").is_none());
+        assert!(ReaderPrefs::from_parts(2, "wide", "comic", "dark").is_none());
+        assert!(ReaderPrefs::from_parts(2, "wide", "sans", "midnight").is_none());
     }
 
     #[test]
