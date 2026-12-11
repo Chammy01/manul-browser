@@ -332,7 +332,7 @@ try {
     New-Item -ItemType Directory $stage | Out-Null
     Copy-Item $Exe (Join-Path $stage 'manul.exe')
     Copy-Item (Join-Path $repo 'LICENSE') $stage
-    Copy-Item (Join-Path $repo 'README.txt') $stage
+    Copy-Item (Join-Path $PSScriptRoot 'README.txt') $stage
     $zipPath = Join-Path $OutDir "manul-v$Version-win-x64.zip"
     Remove-Item -Force $zipPath -ErrorAction SilentlyContinue
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -CompressionLevel Optimal

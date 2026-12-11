@@ -53,7 +53,7 @@ jobs:
         run: cargo audit --deny unsound --deny yanked
 
   # Licences, bans, sources and advisories, restricted to the Windows target
-  # (see deny.toml).
+  # (see .cargo/deny.toml).
   deny:
     runs-on: ubuntu-latest
     steps:
