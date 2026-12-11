@@ -14,6 +14,58 @@
     .sort((a, b) => Number(b.autocomplete === 'current-password') -
                     Number(a.autocomplete === 'current-password'))
     .find((input) => !filling || input.autocomplete !== 'new-password');
+/* PURE-START */
+  // Pure signup/change-password classification over plain descriptors:
+  // {type, autocomplete, name, id, visible, disabled, readonly, formId,
+  // value, minLength, maxLength}. No DOM here so node can slice this block
+  // out between the PURE markers and test it (autofill.test.cjs). `value`
+  // is intentionally ignored: a pre-filled field still classifies; the
+  // fill step (below) decides whether a field may be overwritten.
+  // Rules, per form group (same formId, or the shared no-form group):
+  // any `new-password` field qualifies the group and every non-current
+  // companion is a target (covers password+confirm pairs); a
+  // `current-password` field plus other password fields is a
+  // change-password form targeting only the non-current fields; with no
+  // current-password field, >=2 visible password fields qualify (covers
+  // plain and confirm-named pairs). A lone password field (login) never
+  // qualifies. Hidden/disabled/readonly fields are ignored entirely.
+  function classifySignup(fields) {
+    const list = Array.isArray(fields) ? fields : [];
+    const tokens = (field) => String((field && field.autocomplete) || '')
+      .toLowerCase().split(/\s+/).filter(Boolean);
+    const eligible = (field) => !!field && String(field.type || '').toLowerCase() === 'password' &&
+      field.visible !== false && !field.disabled && !field.readonly && !field.readOnly;
+    const validLength = (value) =>
+      Number.isInteger(value) && value >= 1 && value <= 1024 ? value : null;
+    const groups = new Map();
+    list.forEach((field, index) => {
+      if (!eligible(field)) return;
+      const key = field.formId ? String(field.formId) : '';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(index);
+    });
+    const targets = [];
+    for (const indexes of groups.values()) {
+      const picked = indexes.filter((index) => !tokens(list[index]).includes('current-password'));
+      const hasCurrent = picked.length !== indexes.length;
+      const hasNew = indexes.some((index) => tokens(list[index]).includes('new-password'));
+      if (hasNew && picked.length) targets.push(...picked);
+      else if (hasCurrent && picked.length) targets.push(...picked);
+      else if (!hasCurrent && indexes.length >= 2) targets.push(...picked);
+    }
+    targets.sort((a, b) => a - b);
+    const capped = targets.slice(0, 4);
+    let min = null;
+    let max = null;
+    for (const index of capped) {
+      const lo = validLength(list[index].minLength ?? list[index].min_length);
+      const hi = validLength(list[index].maxLength ?? list[index].max_length);
+      if (lo !== null) min = min === null ? lo : Math.max(min, lo);
+      if (hi !== null) max = max === null ? hi : Math.min(max, hi);
+    }
+    return {signup: capped.length > 0, targets: capped, fields: capped.length, min, max};
+  }
+/* PURE-END */
   function username(field) {
     const scope = field.form || field.closest('[role=form]') || document;
     const fields = scope instanceof HTMLFormElement ? [...scope.elements] : [...scope.querySelectorAll('input')];
@@ -39,12 +91,47 @@
   Object.defineProperty(window, '__manulFillLogin', {value: fill});
 
   let seenAt;
+  let seenSignup;
   let typedField;
+  const passwordInputs = () => [...document.querySelectorAll('input[type=password]')];
+  // Live DOM -> plain descriptors for classifySignup. `value` records
+  // only emptiness, never the field's content.
+  const descriptors = (inputs) => {
+    const forms = new Map();
+    return inputs.map((input) => {
+      let formId = '';
+      if (input.form) {
+        if (!forms.has(input.form)) forms.set(input.form, 'f' + forms.size);
+        formId = forms.get(input.form);
+      }
+      return {
+        type: input.type || '', autocomplete: input.autocomplete || '',
+        name: input.name || '', id: input.id || '', visible: visible(input),
+        disabled: !!input.disabled, readonly: !!input.readOnly, formId,
+        value: input.value ? 'x' : '',
+        minLength: typeof input.minLength === 'number' ? input.minLength : null,
+        maxLength: typeof input.maxLength === 'number' ? input.maxLength : null,
+      };
+    });
+  };
+  const scanSignup = () => {
+    const inputs = passwordInputs();
+    if (!inputs.length) return;
+    const result = classifySignup(descriptors(inputs));
+    if (!result.signup) return;
+    const signature = [location.href, result.targets.join(','), result.fields,
+      result.min, result.max].join('|');
+    if (signature === seenSignup) return;
+    seenSignup = signature;
+    window.chrome.webview.postMessage('manul|signup|' +
+      JSON.stringify({f: result.fields, min: result.min, max: result.max}));
+  };
   const scan = () => {
     if (seenAt !== location.href && password(document)) {
       seenAt = location.href;
       send(null);
     }
+    scanSignup();
   };
   const observe = () => {
     scan();

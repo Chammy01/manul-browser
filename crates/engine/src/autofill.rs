@@ -392,6 +392,24 @@ mod tests {
         );
     }
 
+    /// The pure signup classifier in scripts/autofill.js (between the PURE
+    /// markers) has a node suite (autofill.test.cjs). It runs here when
+    /// node is on PATH and skips when it is not, mirroring reader.rs.
+    #[test]
+    fn node_autofill_signup_suite_passes_when_node_is_available() {
+        let script =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/autofill.test.cjs");
+        match std::process::Command::new("node").arg(&script).output() {
+            Ok(output) => assert!(
+                output.status.success(),
+                "node autofill signup suite failed:\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("could not run node for the autofill signup suite: {error}"),
+        }
+    }
+
     #[test]
     fn password_scripts_post_strings() {
         assert!(!SCRIPT.contains("postMessage(["));
