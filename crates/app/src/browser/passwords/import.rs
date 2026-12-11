@@ -106,7 +106,7 @@ pub(super) fn offer_delete_csv(owner: HWND, path: &Path) -> Option<String> {
     }
 }
 
-fn parse(input: &str) -> AppResult<(Vec<Login>, usize)> {
+pub(super) fn parse(input: &str) -> AppResult<(Vec<Login>, usize)> {
     let mut bytes = input
         .trim_start_matches('\u{feff}')
         .as_bytes()
@@ -128,14 +128,24 @@ fn parse(input: &str) -> AppResult<(Vec<Login>, usize)> {
 
     let mut logins = Vec::new();
     let mut skipped = 0;
-    while let Some(mut fields) = row(&mut bytes)? {
+    while let Some(fields) = row(&mut bytes)? {
         let login = (|| {
             if fields.len() != header.len() || fields[password].is_empty() {
                 return None;
             }
-            let origin = TabView::login_origin(std::str::from_utf8(&fields[url]).ok()?)?;
-            let username = std::str::from_utf8(&fields[username]).ok()?.to_owned();
-            let password = String::from_utf8(std::mem::take(&mut *fields[password])).ok()?;
+            // C3 export neutralizes formula-looking fields with a leading
+            // apostrophe; strip it back only when the next byte is one of
+            // the neutralized characters (the exact inverse in export.rs).
+            // A password that legitimately starts with `'` before an
+            // ordinary character is untouched.
+            let origin = TabView::login_origin(std::str::from_utf8(
+                super::export::deneutralize_bytes(&fields[url]),
+            ).ok()?)?;
+            let username = std::str::from_utf8(super::export::deneutralize_bytes(&fields[username]))
+                .ok()?
+                .to_owned();
+            let password =
+                String::from_utf8(super::export::deneutralize_bytes(&fields[password]).to_vec()).ok()?;
             Some(Login {
                 origin,
                 username,
@@ -213,6 +223,27 @@ mod tests {
             assert_eq!(rows[0].username, "user,x");
             assert_eq!(rows[0].password.expose(), "a\"b\r\nc");
         }
+    }
+
+    #[test]
+    fn strips_the_export_apostrophe_only_before_a_neutralized_character() {
+        // As written by passwords.export: dangerous first characters carry
+        // a leading ', a password starting with ' before a letter does not.
+        let input = "name,url,username,password\r\n\
+            \"a.test\",\"https://a.test\",\"'=admin\",\"'+plus\"\r\n\
+            \"b.test\",\"https://b.test\",\"'-dash\",\"'@at\"\r\n\
+            \"c.test\",\"https://c.test\",\"user\",\"'twas-the-night\"\r\n\
+            \"d.test\",\"https://d.test\",\"normal\",\"''=doubled\"\r\n";
+        let (rows, skipped) = parse(input).unwrap();
+        assert_eq!(skipped, 0);
+        assert_eq!(rows[0].username, "=admin");
+        assert_eq!(rows[0].password.expose(), "+plus");
+        assert_eq!(rows[1].username, "-dash");
+        assert_eq!(rows[1].password.expose(), "@at");
+        // Legitimate leading apostrophe before an ordinary character: kept.
+        assert_eq!(rows[2].password.expose(), "'twas-the-night");
+        // A second ' is not a neutralized character, so nothing is stripped.
+        assert_eq!(rows[3].password.expose(), "''=doubled");
     }
 
     #[test]
