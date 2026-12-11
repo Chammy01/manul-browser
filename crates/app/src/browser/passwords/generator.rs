@@ -7,6 +7,7 @@
 //! fake source. Generated passwords are returned in a `Zeroizing` buffer and
 //! are never logged.
 
+use manul_engine::SignupConstraints;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -78,6 +79,20 @@ impl GeneratorOptions {
         Ok(())
     }
 
+    /// Signup-only validation: the site may demand a length below
+    /// [`MIN_LENGTH`] (down to 1). The normal UI generator still enforces
+    /// 8..=64 via [`Self::validate`]; this path is reached only through
+    /// [`options_for_constraints`] / [`generate_for_signup`].
+    pub(super) fn validate_for_signup(&self) -> Result<(), String> {
+        if !(1..=MAX_LENGTH).contains(&self.length) {
+            return Err("The site's password length is not supported.".into());
+        }
+        if self.class_sets().is_empty() {
+            return Err("Choose at least one character type.".into());
+        }
+        Ok(())
+    }
+
     /// Pool for the gap fill: the union of the selected classes, minus any
     /// ambiguous characters when asked to avoid them.
     fn class_sets(&self) -> Vec<Vec<u8>> {
@@ -135,6 +150,55 @@ impl GeneratorOptions {
     }
 }
 
+/// Length for a signup suggestion: the default clamped into the site's
+/// [min, max] window, itself clamped to 1..=64. A contradictory window
+/// (min > max) ignores the minimum: the maximum is the hard cap a field
+/// would enforce, so exceeding it is worse than falling short of a
+/// possibly-wrong minimum.
+fn signup_length(constraints: &SignupConstraints) -> usize {
+    let capped = |value: Option<u32>| {
+        value.map(|value| {
+            usize::try_from(value)
+                .unwrap_or(usize::MAX)
+                .clamp(1, MAX_LENGTH)
+        })
+    };
+    let max_length = capped(constraints.max_length);
+    let min_length = capped(constraints.min_length);
+    let min_length = match (min_length, max_length) {
+        (Some(min), Some(max)) if min > max => None,
+        (min, _) => min,
+    };
+    let mut length = DEFAULT_LENGTH;
+    if let Some(min) = min_length {
+        length = length.max(min);
+    }
+    if let Some(max) = max_length {
+        length = length.min(max);
+    }
+    length.clamp(1, MAX_LENGTH)
+}
+
+/// Generator options for a site's signup constraints (all character classes).
+pub(super) fn options_for_constraints(constraints: &SignupConstraints) -> GeneratorOptions {
+    GeneratorOptions {
+        length: signup_length(constraints),
+        ..GeneratorOptions::default()
+    }
+}
+
+/// Retry variant after a site rejects the first suggestion: letters and
+/// digits only (no symbols), with the same length rules.
+pub(super) fn alphanumeric_options_for_constraints(
+    constraints: &SignupConstraints,
+) -> GeneratorOptions {
+    GeneratorOptions {
+        length: signup_length(constraints),
+        symbols: false,
+        ..GeneratorOptions::default()
+    }
+}
+
 fn unbiased_index<R: ByteSource>(source: &mut R, bound: usize) -> Result<usize, String> {
     if bound == 0 {
         return Err("The generator has no characters to choose from.".into());
@@ -159,14 +223,39 @@ pub(super) fn generate_with<R: ByteSource>(
     options: &GeneratorOptions,
     source: &mut R,
 ) -> Result<Zeroizing<String>, String> {
-    options.validate()?;
+    generate_inner(options, source, false)
+}
+
+/// Signup variant: allows lengths below [`MIN_LENGTH`] demanded by a site.
+/// When the length cannot hold one character per class, the guaranteed
+/// characters are skipped and every character comes from the allowed pool.
+pub(super) fn generate_for_signup_with<R: ByteSource>(
+    options: &GeneratorOptions,
+    source: &mut R,
+) -> Result<Zeroizing<String>, String> {
+    generate_inner(options, source, true)
+}
+
+fn generate_inner<R: ByteSource>(
+    options: &GeneratorOptions,
+    source: &mut R,
+    for_signup: bool,
+) -> Result<Zeroizing<String>, String> {
+    if for_signup {
+        options.validate_for_signup()?;
+    } else {
+        options.validate()?;
+    }
     let classes = options.class_sets();
     let pool: Vec<u8> = classes.iter().flatten().copied().collect();
 
     let mut password: Vec<u8> = Vec::with_capacity(options.length);
-    // One guaranteed character from each selected class.
-    for class in &classes {
-        password.push(pick(source, class)?);
+    // One guaranteed character from each selected class, when the length
+    // allows it (always true on the normal path, which validates that).
+    if !for_signup || options.length >= classes.len() {
+        for class in &classes {
+            password.push(pick(source, class)?);
+        }
     }
     while password.len() < options.length {
         password.push(pick(source, &pool)?);
@@ -185,6 +274,12 @@ pub(super) fn generate_with<R: ByteSource>(
 /// Generate with the OS CSPRNG.
 pub(super) fn generate(options: &GeneratorOptions) -> Result<Zeroizing<String>, String> {
     generate_with(options, &mut OsByteSource)
+}
+
+/// Generate a signup password with the OS CSPRNG (see
+/// [`generate_for_signup_with`] for the length/class rules).
+pub(super) fn generate_for_signup(options: &GeneratorOptions) -> Result<Zeroizing<String>, String> {
+    generate_for_signup_with(options, &mut OsByteSource)
 }
 
 #[cfg(test)]
@@ -374,5 +469,114 @@ mod tests {
     fn an_exhausted_source_is_an_error_not_a_bias() {
         let mut fake = Fake::new(&[1, 2, 3]);
         assert!(generate_with(&GeneratorOptions::default(), &mut fake).is_err());
+    }
+
+    fn constraints(min_length: Option<u32>, max_length: Option<u32>) -> SignupConstraints {
+        SignupConstraints {
+            fields: 1,
+            min_length,
+            max_length,
+        }
+    }
+
+    #[test]
+    fn signup_options_clamp_default_length_into_site_window() {
+        // Default 20 with no window.
+        assert_eq!(options_for_constraints(&constraints(None, None)).length, 20);
+        // Min above the default raises it.
+        assert_eq!(
+            options_for_constraints(&constraints(Some(30), None)).length,
+            30
+        );
+        // Max below the default lowers it.
+        assert_eq!(
+            options_for_constraints(&constraints(None, Some(12))).length,
+            12
+        );
+        // Max below the normal minimum is used exactly.
+        assert_eq!(
+            options_for_constraints(&constraints(None, Some(5))).length,
+            5
+        );
+        assert_eq!(
+            options_for_constraints(&constraints(None, Some(1))).length,
+            1
+        );
+        // Max above 64 clamps the cap to 64 (default still 20).
+        assert_eq!(
+            options_for_constraints(&constraints(None, Some(200))).length,
+            20
+        );
+        // Min above 64 clamps to 64.
+        assert_eq!(
+            options_for_constraints(&constraints(Some(100), None)).length,
+            64
+        );
+        assert_eq!(
+            options_for_constraints(&constraints(Some(100), Some(200))).length,
+            64
+        );
+        // Min == max pins the length, including above 64.
+        assert_eq!(
+            options_for_constraints(&constraints(Some(16), Some(16))).length,
+            16
+        );
+        assert_eq!(
+            options_for_constraints(&constraints(Some(100), Some(100))).length,
+            64
+        );
+        // Min inside the window leaves the default alone.
+        assert_eq!(
+            options_for_constraints(&constraints(Some(8), Some(32))).length,
+            20
+        );
+        // Defensive: min > max ignores the minimum, max wins.
+        assert_eq!(
+            options_for_constraints(&constraints(Some(30), Some(10))).length,
+            10
+        );
+        // Defensive: a zero maximum still yields a usable length.
+        assert_eq!(
+            options_for_constraints(&constraints(None, Some(0))).length,
+            1
+        );
+    }
+
+    #[test]
+    fn signup_retry_variant_uses_no_symbols_but_same_length() {
+        let retry = alphanumeric_options_for_constraints(&constraints(Some(30), Some(12)));
+        assert_eq!(retry.length, 12);
+        assert!(retry.lower && retry.upper && retry.digits);
+        assert!(!retry.symbols);
+        for _ in 0..20 {
+            let password = generate_for_signup(&retry).unwrap();
+            assert_eq!(password.chars().count(), 12);
+            assert!(password.bytes().all(|b| b.is_ascii_alphanumeric()));
+        }
+    }
+
+    #[test]
+    fn signup_generation_below_minimum_and_class_count() {
+        // Length 5 with all four classes: one per class plus one fill.
+        let options = options_for_constraints(&constraints(None, Some(5)));
+        assert!(options.validate().is_err(), "normal path stays 8..=64");
+        assert!(options.validate_for_signup().is_ok());
+        let password = generate_for_signup(&options).unwrap();
+        assert_eq!(password.chars().count(), 5);
+        assert!(password.bytes().any(|b| b.is_ascii_lowercase()));
+        assert!(password.bytes().any(|b| b.is_ascii_uppercase()));
+        assert!(password.bytes().any(|b| b.is_ascii_digit()));
+        assert!(password.bytes().any(|b| b.is_ascii_punctuation()));
+
+        // Length 2 cannot hold one per class: filled from the pool instead
+        // of erroring, and the normal path still rejects it.
+        let short = options_for_constraints(&constraints(None, Some(2)));
+        assert!(generate(&short).is_err());
+        let password = generate_for_signup(&short).unwrap();
+        assert_eq!(password.chars().count(), 2);
+
+        // Length 1 likewise.
+        let tiny = options_for_constraints(&constraints(None, Some(1)));
+        assert_eq!(generate_for_signup(&tiny).unwrap().chars().count(), 1);
     }
 }
