@@ -15,7 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use manul_engine::{SecretString, TabEvent, TabView, internal_url};
+use manul_engine::{
+    SecretString, SignupConstraints, SignupFillStatus, TabEvent, TabView, internal_url,
+};
 use manul_storage::{Credential, NewCredential, SaveOutcome};
 use manul_ui::{AccountRow, AppWindow, PasswordFillPopup, PasswordSavePrompt};
 use serde_json::{Value, json};
@@ -43,6 +45,8 @@ const SET_UP_HELLO: &str = "Set up Windows Hello in Windows Settings to reveal p
 #[derive(Default)]
 pub(super) struct PasswordsState {
     forms: RefCell<HashMap<i32, FormDocument>>,
+    signup_forms: RefCell<HashMap<i32, SignupForm>>,
+    pending_suggestions: RefCell<HashMap<i32, PendingSuggestion>>,
     last_prompt: RefCell<HashMap<i32, Instant>>,
     popup: Option<Popup>,
     next_popup: u64,
@@ -58,13 +62,100 @@ struct FormDocument {
     url: String,
 }
 
+/// A signup/change-password form seen on a tab, recorded exactly like a
+/// login [`FormDocument`] so navigation/document changes invalidate it.
+#[derive(Clone)]
+struct SignupForm {
+    generation: u64,
+    epoch: u64,
+    url: String,
+    origin: String,
+    constraints: SignupConstraints,
+}
+
+/// A suggestion awaiting the page's `SignupFillResult`. `attempts` is 0 for
+/// the first (symbol) suggestion and 1 after the alphanumeric retry.
+#[derive(Clone)]
+struct PendingSuggestion {
+    origin: String,
+    constraints: SignupConstraints,
+    generation: u64,
+    epoch: u64,
+    attempts: u8,
+}
+
+/// Pure retry decision for a `SignupFillResult` against a pending suggestion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignupDecision {
+    /// Generate the alphanumeric variant and fill once more.
+    Retry,
+    /// Filled: forget the pending suggestion, nothing else to show.
+    Done,
+    /// Rejected again: forget it and tell the user.
+    ToastRules,
+    /// No empty field was fillable: forget it and tell the user.
+    ToastNoField,
+    /// Nothing pending / wrong origin: never act on the page message.
+    Ignore,
+}
+
+fn signup_decision(
+    pending: Option<&PendingSuggestion>,
+    origin_matches: bool,
+    status: SignupFillStatus,
+) -> SignupDecision {
+    let Some(pending) = pending.filter(|_| origin_matches) else {
+        return SignupDecision::Ignore;
+    };
+    match status {
+        SignupFillStatus::Filled => SignupDecision::Done,
+        SignupFillStatus::NoField => SignupDecision::ToastNoField,
+        SignupFillStatus::Invalid if pending.attempts == 0 => SignupDecision::Retry,
+        SignupFillStatus::Invalid => SignupDecision::ToastRules,
+    }
+}
+
+/// A recorded signup form is still current when the tab's view generation,
+/// password-document epoch and URL all match what was recorded.
+fn signup_form_still_current(
+    form: &SignupForm,
+    generation: Option<u64>,
+    epoch: Option<u64>,
+    url: Option<&str>,
+) -> bool {
+    generation == Some(form.generation)
+        && epoch == Some(form.epoch)
+        && url == Some(form.url.as_str())
+}
+
+/// Stale-click guard for the popup's suggestion row: every dimension of the
+/// click (tab, active tab, generation, epoch, origin) must still match.
+#[allow(clippy::too_many_arguments)]
+fn suggest_click_valid(
+    recorded_tab: i32,
+    active_tab: i32,
+    recorded_generation: u64,
+    current_generation: Option<u64>,
+    recorded_epoch: u64,
+    current_epoch: Option<u64>,
+    recorded_origin: &str,
+    current_origin: Option<&str>,
+) -> bool {
+    recorded_tab == active_tab
+        && current_generation == Some(recorded_generation)
+        && current_epoch == Some(recorded_epoch)
+        && current_origin == Some(recorded_origin)
+}
+
 enum Popup {
     Fill {
         serial: u64,
         window: PasswordFillPopup,
         tab: i32,
         generation: u64,
+        epoch: u64,
         origin: String,
+        can_suggest: bool,
         accounts: Vec<i64>,
     },
     Save {
@@ -206,6 +297,7 @@ pub(super) enum PasswordsAction {
     KeyClicked(f32),
     Fill,
     Choose(u64, i32),
+    Suggest(u64),
     Manage(u64),
     Dismiss(u64),
     Save(u64, SharedString),
@@ -325,6 +417,7 @@ impl Browser {
 
         let serial = match action {
             Pw::Choose(serial, _)
+            | Pw::Suggest(serial)
             | Pw::Manage(serial)
             | Pw::Dismiss(serial)
             | Pw::Save(serial, _)
@@ -369,6 +462,21 @@ impl Browser {
                     } else {
                         self.fill_login(window, tab, generation, &origin, *id)?;
                     }
+                }
+            }
+            (
+                Pw::Suggest(_),
+                Popup::Fill {
+                    tab,
+                    generation,
+                    epoch,
+                    origin,
+                    can_suggest,
+                    ..
+                },
+            ) => {
+                if can_suggest {
+                    self.suggest_password(window, tab, generation, epoch, &origin);
                 }
             }
             (Pw::Manage(_), Popup::Fill { .. }) => {
@@ -468,6 +576,96 @@ impl Browser {
         Ok(())
     }
 
+    /// "Suggest a strong password" click. Re-validates the popup's tab,
+    /// generation, epoch and origin against the recorded signup form and
+    /// the still-active tab before generating anything; a stale click is
+    /// dropped silently. Works in private windows (nothing is saved).
+    fn suggest_password(
+        &mut self,
+        window: &AppWindow,
+        tab: i32,
+        generation: u64,
+        epoch: u64,
+        origin: &str,
+    ) {
+        let Some(form) = self.passwords.signup_forms.borrow().get(&tab).cloned() else {
+            return;
+        };
+        if generation != form.generation || epoch != form.epoch || origin != form.origin {
+            return;
+        }
+        let active = self.tabs.active();
+        let current_generation = self.views.get(&tab).map(|view| view.generation);
+        let current_epoch = self
+            .views
+            .get(&tab)
+            .map(|view| view.view.password_document_epoch());
+        let current_origin = (active.id == tab)
+            .then(|| TabView::login_origin(&active.record.url))
+            .flatten();
+        if !suggest_click_valid(
+            tab,
+            active.id,
+            form.generation,
+            current_generation,
+            form.epoch,
+            current_epoch,
+            &form.origin,
+            current_origin.as_deref(),
+        ) {
+            return;
+        }
+        self.try_suggestion_fill(
+            window,
+            tab,
+            &PendingSuggestion {
+                origin: form.origin.clone(),
+                constraints: form.constraints,
+                generation: form.generation,
+                epoch: form.epoch,
+                attempts: 0,
+            },
+        );
+    }
+
+    /// Generate a suggestion (symbol variant first, alphanumeric on the
+    /// retry) and ask the engine to fill it. The generated value is never
+    /// logged, shown, or copied to the clipboard. Synchronous fill errors
+    /// (including the not-yet-implemented stub) become a brief toast.
+    fn try_suggestion_fill(&mut self, window: &AppWindow, tab: i32, pending: &PendingSuggestion) {
+        let options = if pending.attempts == 0 {
+            generator::options_for_constraints(&pending.constraints)
+        } else {
+            generator::alphanumeric_options_for_constraints(&pending.constraints)
+        };
+        let generated = match generator::generate_for_signup(&options) {
+            Ok(generated) => generated,
+            Err(_) => {
+                self.passwords.pending_suggestions.borrow_mut().remove(&tab);
+                self.tab_toast(window, "Couldn't create a password.".into());
+                return;
+            }
+        };
+        let password = SecretString::new((*generated).clone());
+        self.passwords
+            .pending_suggestions
+            .borrow_mut()
+            .insert(tab, pending.clone());
+        let filled = self
+            .views
+            .get(&tab)
+            .filter(|view| view.generation == pending.generation)
+            .is_some_and(|view| {
+                view.view
+                    .fill_new_password(&pending.origin, &password)
+                    .is_ok()
+            });
+        if !filled {
+            self.passwords.pending_suggestions.borrow_mut().remove(&tab);
+            self.tab_toast(window, "Couldn't fill the new password.".into());
+        }
+    }
+
     /// Show or clear the in-app "Waiting for Windows Hello…" state. Only used
     /// for actions the user just started.
     fn hello_waiting(&self, window: &AppWindow, waiting: bool) {
@@ -558,11 +756,42 @@ impl Browser {
         let Some(generation) = self.views.get(&id).map(|view| view.generation) else {
             return Ok(());
         };
+        let epoch = self
+            .views
+            .get(&id)
+            .map(|view| view.view.password_document_epoch())
+            .unwrap_or(0);
+        // The suggestion row shows only for a signup form that is still the
+        // tab's current document at this origin.
+        let can_suggest = self
+            .passwords
+            .signup_forms
+            .borrow()
+            .get(&id)
+            .is_some_and(|form| {
+                form.origin == origin
+                    && signup_form_still_current(
+                        form,
+                        Some(generation),
+                        Some(epoch),
+                        Some(tab.record.url.as_str()),
+                    )
+            });
         let accounts = self.store.credentials_for(&origin)?;
         let serial = self.new_popup()?;
         let popup = PasswordFillPopup::new()?;
         manul_ui::themed(&popup);
-        let height = 112 + 46 * accounts.len().min(5) as u32;
+        // 50px = the 44px suggestion row plus its 6px layout spacing.
+        let height = 112 + 46 * accounts.len().min(5) as u32 + u32::from(can_suggest) * 50;
+        popup.set_can_suggest(can_suggest);
+        // With saved accounts the first account stays the keyboard default;
+        // the suggestion row is selected only when it is the sole row, so
+        // Enter then suggests instead of opening password management.
+        popup.set_selected(if can_suggest && accounts.is_empty() {
+            -1
+        } else {
+            0
+        });
         popup
             .window()
             .set_size(slint::LogicalSize::new(320.0, height as f32));
@@ -585,6 +814,9 @@ impl Browser {
         });
         let dispatch = self.dispatch.clone();
         popup.on_manage(move || dispatch.send(Action::Passwords(PasswordsAction::Manage(serial))));
+        let dispatch = self.dispatch.clone();
+        popup
+            .on_suggest(move || dispatch.send(Action::Passwords(PasswordsAction::Suggest(serial))));
         popup.on_dismiss(self.popup_dismiss(popup.window(), serial));
         show_owned(window, popup.window(), anchor, 320.0)?;
         popup.invoke_focus_list();
@@ -593,7 +825,9 @@ impl Browser {
             window: popup,
             tab: id,
             generation,
+            epoch,
             origin,
+            can_suggest,
             accounts: accounts.iter().map(|account| account.id).collect(),
         });
         Ok(())
@@ -621,6 +855,91 @@ impl Browser {
                     );
                 }
                 self.publish_passwords(window);
+            }
+            TabEvent::SignupFormSeen {
+                origin,
+                constraints,
+            } => {
+                if let Some(tab) = self.tabs.tabs.iter().find(|tab| tab.id == id)
+                    && let Some(view) = self.views.get(&id)
+                    && TabView::login_origin(&tab.record.url).as_deref() == Some(&origin)
+                {
+                    self.passwords.signup_forms.borrow_mut().insert(
+                        id,
+                        SignupForm {
+                            generation: view.generation,
+                            epoch: view.view.password_document_epoch(),
+                            url: tab.record.url.clone(),
+                            origin,
+                            constraints,
+                        },
+                    );
+                }
+                self.publish_passwords(window);
+            }
+            TabEvent::SignupFillResult { origin, status } => {
+                let pending = self
+                    .passwords
+                    .pending_suggestions
+                    .borrow()
+                    .get(&id)
+                    .cloned();
+                let origin_matches = pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.origin == origin);
+                let generation = self.views.get(&id).map(|view| view.generation);
+                let epoch = self
+                    .views
+                    .get(&id)
+                    .map(|view| view.view.password_document_epoch());
+                let url = self
+                    .tabs
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.id == id)
+                    .map(|tab| tab.record.url.as_str());
+                let document_ok = pending.as_ref().is_some_and(|pending| {
+                    generation == Some(pending.generation)
+                        && epoch == Some(pending.epoch)
+                        && self
+                            .passwords
+                            .signup_forms
+                            .borrow()
+                            .get(&id)
+                            .is_some_and(|form| {
+                                form.origin == pending.origin
+                                    && signup_form_still_current(form, generation, epoch, url)
+                            })
+                });
+                match signup_decision(pending.as_ref(), origin_matches && document_ok, status) {
+                    SignupDecision::Ignore => {
+                        // A result for a document that has since changed is
+                        // stale: forget the pending suggestion. A merely
+                        // unexpected (wrong-origin) result is ignored
+                        // without disturbing the pending one.
+                        if pending.is_some() && !document_ok {
+                            self.passwords.pending_suggestions.borrow_mut().remove(&id);
+                        }
+                    }
+                    SignupDecision::Done => {
+                        self.passwords.pending_suggestions.borrow_mut().remove(&id);
+                    }
+                    SignupDecision::Retry => {
+                        if let Some(pending) = &pending {
+                            let mut retry = pending.clone();
+                            retry.attempts = 1;
+                            self.try_suggestion_fill(window, id, &retry);
+                        }
+                    }
+                    SignupDecision::ToastRules => {
+                        self.passwords.pending_suggestions.borrow_mut().remove(&id);
+                        self.tab_toast(window, "Couldn't match this site's password rules".into());
+                    }
+                    SignupDecision::ToastNoField => {
+                        self.passwords.pending_suggestions.borrow_mut().remove(&id);
+                        self.tab_toast(window, "No empty password field to fill".into());
+                    }
+                }
             }
             TabEvent::LoginSubmitted {
                 origin,
@@ -707,6 +1026,33 @@ impl Browser {
                 .iter()
                 .any(|tab| tab.id == *id && tab.record.url == document.url)
         });
+        // Signup forms are invalidated on navigation/document change
+        // exactly like login forms; a pending suggestion only survives
+        // while its signup form does.
+        self.passwords.signup_forms.borrow_mut().retain(|id, form| {
+            self.views.get(id).is_some_and(|view| {
+                view.generation == form.generation
+                    && view.view.password_document_epoch() == form.epoch
+            }) && self
+                .tabs
+                .tabs
+                .iter()
+                .any(|tab| tab.id == *id && tab.record.url == form.url)
+        });
+        self.passwords
+            .pending_suggestions
+            .borrow_mut()
+            .retain(|id, pending| {
+                self.passwords
+                    .signup_forms
+                    .borrow()
+                    .get(id)
+                    .is_some_and(|form| {
+                        form.origin == pending.origin
+                            && form.generation == pending.generation
+                            && form.epoch == pending.epoch
+                    })
+            });
         self.passwords
             .last_prompt
             .borrow_mut()
@@ -723,7 +1069,11 @@ impl Browser {
         let saved = TabView::login_origin(&tab.record.url)
             .and_then(|origin| self.store.credentials_for(&origin).ok())
             .is_some_and(|accounts| !accounts.is_empty());
-        window.set_key_visible(saved || self.passwords.forms.borrow().contains_key(&tab.id));
+        window.set_key_visible(
+            saved
+                || self.passwords.forms.borrow().contains_key(&tab.id)
+                || self.passwords.signup_forms.borrow().contains_key(&tab.id),
+        );
         window.set_key_lit(saved);
     }
 
@@ -1229,6 +1579,197 @@ mod tests {
             !export_allowed(true),
             "export is refused in private windows"
         );
+    }
+
+    fn pending(attempts: u8) -> PendingSuggestion {
+        PendingSuggestion {
+            origin: "https://example.com".into(),
+            constraints: SignupConstraints {
+                fields: 1,
+                min_length: None,
+                max_length: None,
+            },
+            generation: 3,
+            epoch: 5,
+            attempts,
+        }
+    }
+
+    #[test]
+    fn signup_decision_covers_every_status_and_attempt_count() {
+        use SignupFillStatus::{Filled, Invalid, NoField};
+        for attempts in [0u8, 1, 2] {
+            let pending = pending(attempts);
+            assert_eq!(
+                signup_decision(Some(&pending), true, Filled),
+                SignupDecision::Done,
+                "filled attempts={attempts}"
+            );
+            assert_eq!(
+                signup_decision(Some(&pending), true, NoField),
+                SignupDecision::ToastNoField,
+                "no-field attempts={attempts}"
+            );
+            let expected = if attempts == 0 {
+                SignupDecision::Retry
+            } else {
+                SignupDecision::ToastRules
+            };
+            assert_eq!(
+                signup_decision(Some(&pending), true, Invalid),
+                expected,
+                "invalid attempts={attempts}"
+            );
+        }
+        // Nothing pending, or a different origin: always ignore.
+        for status in [Filled, Invalid, NoField] {
+            assert_eq!(signup_decision(None, true, status), SignupDecision::Ignore);
+            assert_eq!(
+                signup_decision(Some(&pending(0)), false, status),
+                SignupDecision::Ignore
+            );
+        }
+    }
+
+    #[test]
+    fn signup_click_is_rejected_on_any_stale_dimension() {
+        // tab=7 active, generation 3, epoch 5, origin example.com.
+        let valid = suggest_click_valid(
+            7,
+            7,
+            3,
+            Some(3),
+            5,
+            Some(5),
+            "https://example.com",
+            Some("https://example.com"),
+        );
+        assert!(valid);
+        // Wrong recorded/active tab.
+        assert!(!suggest_click_valid(
+            8,
+            7,
+            3,
+            Some(3),
+            5,
+            Some(5),
+            "https://example.com",
+            Some("https://example.com"),
+        ));
+        // Tab no longer active.
+        assert!(!suggest_click_valid(
+            7,
+            9,
+            3,
+            Some(3),
+            5,
+            Some(5),
+            "https://example.com",
+            Some("https://example.com"),
+        ));
+        // Generation moved on (navigation / engine restart).
+        assert!(!suggest_click_valid(
+            7,
+            7,
+            3,
+            Some(4),
+            5,
+            Some(5),
+            "https://example.com",
+            Some("https://example.com"),
+        ));
+        assert!(!suggest_click_valid(
+            7,
+            7,
+            3,
+            None,
+            5,
+            Some(5),
+            "https://example.com",
+            Some("https://example.com"),
+        ));
+        // Document epoch moved on (reload / document replaced).
+        assert!(!suggest_click_valid(
+            7,
+            7,
+            3,
+            Some(3),
+            5,
+            Some(6),
+            "https://example.com",
+            Some("https://example.com"),
+        ));
+        assert!(!suggest_click_valid(
+            7,
+            7,
+            3,
+            Some(3),
+            5,
+            None,
+            "https://example.com",
+            Some("https://example.com"),
+        ));
+        // Origin no longer matches the recorded signup origin.
+        assert!(!suggest_click_valid(
+            7,
+            7,
+            3,
+            Some(3),
+            5,
+            Some(5),
+            "https://example.com",
+            Some("https://other.example"),
+        ));
+        assert!(!suggest_click_valid(
+            7,
+            7,
+            3,
+            Some(3),
+            5,
+            Some(5),
+            "https://example.com",
+            None,
+        ));
+    }
+
+    #[test]
+    fn signup_form_is_invalidated_by_navigation_or_document_change() {
+        let form = SignupForm {
+            generation: 3,
+            epoch: 5,
+            url: "https://example.com/signup".into(),
+            origin: "https://example.com".into(),
+            constraints: SignupConstraints::default(),
+        };
+        assert!(signup_form_still_current(
+            &form,
+            Some(3),
+            Some(5),
+            Some("https://example.com/signup"),
+        ));
+        // Navigation to another URL on the same origin.
+        assert!(!signup_form_still_current(
+            &form,
+            Some(3),
+            Some(5),
+            Some("https://example.com/other"),
+        ));
+        // Document replaced (epoch bump) at the same URL.
+        assert!(!signup_form_still_current(
+            &form,
+            Some(3),
+            Some(6),
+            Some("https://example.com/signup"),
+        ));
+        // View recreated (generation bump).
+        assert!(!signup_form_still_current(
+            &form,
+            Some(4),
+            Some(5),
+            Some("https://example.com/signup"),
+        ));
+        // View/tab gone.
+        assert!(!signup_form_still_current(&form, None, None, None));
     }
 
     #[test]
