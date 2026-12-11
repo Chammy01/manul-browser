@@ -150,6 +150,12 @@ impl TabManager {
             if !groups.iter().any(|group| Some(group.id) == record.group_id) {
                 record.group_id = None;
             }
+            // v0.2.0: a persisted reader URL (hand-edited or older data)
+            // restores as its source page, never as the reader.
+            if manul_engine::is_reader_url(&record.url) {
+                record.url = manul_engine::reader_source_url(&record.url)
+                    .unwrap_or_else(|| blank_url.to_string());
+            }
         }
         groups.retain(|group| records.iter().any(|tab| tab.group_id == Some(group.id)));
         let tabs: Vec<_> = records
@@ -171,7 +177,20 @@ impl TabManager {
 
     pub fn session(&self) -> Session {
         Session {
-            tabs: self.tabs.iter().map(|tab| tab.record.clone()).collect(),
+            // v0.2.0: manul://reader URLs are never persisted; the source
+            // page (or the blank page when it no longer parses) stands in.
+            tabs: self
+                .tabs
+                .iter()
+                .map(|tab| {
+                    let mut record = tab.record.clone();
+                    if manul_engine::is_reader_url(&record.url) {
+                        record.url = manul_engine::reader_source_url(&record.url)
+                            .unwrap_or_else(|| self.blank_url.clone());
+                    }
+                    record
+                })
+                .collect(),
             groups: self.groups.clone(),
             active: self.active,
         }
@@ -475,6 +494,28 @@ mod tests {
         assert_eq!(tabs.groups.len(), 1);
         tabs.close(second, now);
         assert!(tabs.groups.is_empty());
+    }
+
+    #[test]
+    fn reader_urls_are_never_persisted_or_restored() {
+        let source = "https://example.org/story";
+        let reader = manul_engine::reader_url_for(source);
+        let mut manager = TabManager::restore(
+            Session {
+                tabs: vec![new_record(reader.clone())],
+                ..Session::default()
+            },
+            Instant::now(),
+        );
+        // Restore maps it back to the source page…
+        assert_eq!(manager.active().record.url, source);
+        // …and saving a live reader tab writes the source, not the reader.
+        manager.tabs[0].record.url = reader;
+        assert_eq!(manager.session().tabs[0].url, source);
+        // An undecodable carried source falls back to the blank page.
+        manager.tabs[0].record.url =
+            "https://manul.localhost/reader?src=javascript%3Aalert(1)".into();
+        assert_eq!(manager.session().tabs[0].url, BLANK_URL);
     }
 
     #[test]

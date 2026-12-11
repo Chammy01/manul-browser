@@ -39,6 +39,7 @@ mod pages;
 mod palette;
 mod passwords;
 pub(crate) mod privacy;
+mod reader;
 mod recovery;
 mod settings;
 mod site;
@@ -303,6 +304,8 @@ enum Action {
     Strip(String),
     /// A button on the recovery state ("primary" / "secondary").
     Recovery(String),
+    // ---- v0.2.0 Reader view ----
+    Reader(reader::ReaderAction),
 }
 
 /// Current time as Unix seconds (storage timestamps).
@@ -425,6 +428,8 @@ pub struct Browser {
     suggest: suggest::SuggestState,
     /// `ChromeStrip::kind` currently shown (0 = none).
     strip_kind: i32,
+    // ---- v0.2.0 Reader view (in-memory article HTML per tab) ----
+    reader: reader::ReaderState,
 }
 
 type AppResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -524,6 +529,7 @@ impl Browser {
                 hovercard: hovercard::HoverCardState::default(),
                 suggest: suggest::SuggestState::default(),
                 strip_kind: 0,
+                reader: reader::ReaderState::default(),
             })
         });
 
@@ -745,6 +751,7 @@ impl Browser {
                 _ => {}
             },
             Action::Recovery(action) => self.recovery_action(&window, &action)?,
+            Action::Reader(action) => self.reader_action(&window, action)?,
             Action::CloseTab(id) => self.close_tab(&window, id)?,
             Action::Select(id) => self.select(&window, id)?,
             Action::Reopen => {
@@ -1204,6 +1211,7 @@ impl Browser {
         }
         self.views.insert(id, LiveView { generation, view });
         tab.residency = Residency::Live;
+        self.sync_reader_view(id)?;
         Ok(())
     }
 
@@ -1362,6 +1370,10 @@ impl Browser {
         self.animate_tab_close(window, id, closing_width);
         self.publish_models(window);
         self.publish_active(window, was_active);
+        // v0.2.0: reader content dies with the tab, and neither the closed
+        // list nor autodelete ever sees a manul://reader URL.
+        self.reader.entries.remove(&id);
+        let record = reader::persisted_record(&record, &blank_url(self.kind));
         self.persist.push_closed_tab(&record)?;
         let cleanup = self.autodelete_tab_closed(window, &record);
         activate.and(cleanup)
@@ -1403,6 +1415,7 @@ impl Browser {
                     }
                 }
                 let changed = tab.record.url != url;
+                let left_reader = changed && !manul_engine::is_reader_url(&url);
                 if changed {
                     tab.record.url = url;
                     self.schedule_save();
@@ -1414,6 +1427,14 @@ impl Browser {
                 if changed {
                     self.site_navigated(window, id)?;
                     self.autodelete_navigated(window, id)?;
+                }
+                if left_reader {
+                    // Reader article HTML is memory-only: drop it (and the
+                    // tab's image opt-in) as soon as the tab leaves.
+                    self.reader.entries.remove(&id);
+                    if let Some(view) = self.views.get(&id) {
+                        view.view.set_reader_images_allowed(false);
+                    }
                 }
                 return Ok(());
             }
@@ -1557,6 +1578,7 @@ impl Browser {
             accelerator::FIND_PREVIOUS => Action::Find(find::FindAction::Previous),
             accelerator::LAST_TAB => Action::Tabs(tabops::TabsAction::SelectLast),
             accelerator::ZAPPER => Action::Zapper(zapper::ZapperAction::Toggle),
+            accelerator::READER => Action::Reader(reader::ReaderAction::Enter),
             _ => match accelerator::SELECT_TAB
                 .iter()
                 .position(|key| *key == shortcut)

@@ -51,6 +51,8 @@ pub(super) enum PageData {
     Dashboard,
     NewTab,
     Settings,
+    // ---- v0.2.0 ----
+    Reader,
 }
 
 impl PageData {
@@ -68,6 +70,7 @@ impl PageData {
             "/dashboard" => Some(Self::Dashboard),
             "/newtab" => Some(Self::NewTab),
             "/settings" => Some(Self::Settings),
+            "/reader" => Some(Self::Reader),
             _ => None,
         }
     }
@@ -83,6 +86,7 @@ impl PageData {
             Self::Dashboard => "dashboard",
             Self::NewTab => "newtab",
             Self::Settings => "settings",
+            Self::Reader => "reader",
         }
     }
 }
@@ -212,6 +216,7 @@ impl Browser {
             ("dashboard.", PageData::Dashboard),
             ("newtab.", PageData::NewTab),
             ("settings.", PageData::Settings),
+            ("reader.", PageData::Reader),
         ]
         .into_iter()
         .find_map(|(prefix, page)| kind.starts_with(prefix).then_some(page));
@@ -229,6 +234,7 @@ impl Browser {
                 PageData::Dashboard => self.dashboard_request(window, tab, generation, id, message),
                 PageData::NewTab => self.newtab_request(window, tab, generation, id, message),
                 PageData::Settings => self.settings_request(window, tab, generation, id, message),
+                PageData::Reader => self.reader_request(window, tab, generation, id, message),
                 _ => self.scripts_request(window, tab, generation, id, message),
             };
             return match response {
