@@ -135,6 +135,7 @@ impl Browser {
                 self.hide_menu()?;
                 match id.as_str() {
                     "zapper" => self.zapper_action(window, super::zapper::ZapperAction::Toggle),
+                    "reader" => self.handle(Action::Reader(super::reader::ReaderAction::Enter)),
                     "new-tab" => self.handle(Action::NewTab),
                     "new-private-window" => self.handle(Action::NewPrivateWindow),
                     "update" => self.update_menu_activated(),
@@ -200,6 +201,7 @@ impl Browser {
         self.menu.open = true;
         let popup = self.menu.popup.as_ref().expect("menu popup created");
         popup.set_private_window(self.kind.is_private());
+        popup.set_reader_enabled(manul_engine::can_use_reader(&self.tabs.active().record.url));
         popup.set_update_label(self.update_menu_label().into());
         self.publish_menu_zoom();
         // Right-aligned to the Menu button, under the toolbar.

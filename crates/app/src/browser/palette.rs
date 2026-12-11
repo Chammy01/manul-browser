@@ -2,7 +2,7 @@
 
 use std::{cmp::Reverse, rc::Rc};
 
-use manul_engine::{display_url, resolve_input};
+use manul_engine::{can_use_reader, display_url, is_reader_url, resolve_input};
 use manul_ui::{AppWindow, CommandPalette, PaletteRow};
 use slint::{
     CloseRequestResponse, Color, ComponentHandle, Model, PhysicalPosition, VecModel,
@@ -309,7 +309,14 @@ impl Browser {
         let input = raw.trim();
         let query = input.to_lowercase();
         let active = self.tabs.active();
-        let mut tabs: Vec<_> = self.tabs.tabs.iter().collect();
+        // v0.2.0: reader tabs stay out of the palette (their URLs carry the
+        // source as a query parameter and must never surface as results).
+        let mut tabs: Vec<_> = self
+            .tabs
+            .tabs
+            .iter()
+            .filter(|tab| !is_reader_url(&tab.record.url))
+            .collect();
         tabs.sort_by_key(|tab| Reverse(tab.last_active));
         let mut results = Results::default();
         results.group(
@@ -433,6 +440,14 @@ impl Browser {
                 "Open Privacy settings",
                 "",
                 Action::OpenInternal("privacy"),
+            ));
+        }
+        if can_use_reader(&active.record.url) {
+            commands.push(command(
+                "Reader view",
+                "Read this page without clutter",
+                "Ctrl+Alt+R",
+                Action::Reader(super::reader::ReaderAction::Enter),
             ));
         }
         if web_host(&active.record.url).is_some() {

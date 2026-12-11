@@ -127,7 +127,10 @@ pub use stats::{
     StatsTally,
 };
 mod settings;
-pub use settings::{SearchEngine, Settings, Startup, ThemeId, UpdateNotice};
+pub use settings::{
+    READER_FONT_STEP_MAX, ReaderFont, ReaderPrefs, ReaderTheme, ReaderWidth, SearchEngine,
+    Settings, Startup, ThemeId, UpdateNotice,
+};
 mod favicons;
 mod searches;
 pub use favicons::FAVICON_MAX_BYTES;

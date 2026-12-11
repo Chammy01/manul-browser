@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reader view</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/pages.css">
+  <link rel="stylesheet" href="/reader.css">
+  <link rel="stylesheet" href="/theme-extras.css">
+  <script defer src="/pages.js"></script>
+  <script defer src="/vendor/readability.js"></script>
+  <script defer src="/reader.js"></script>
+</head>
+<body data-page="reader">
+  <div class="reader-shell" id="readerShell">
+    <header class="reader-toolbar">
+      <button class="reader-btn" id="exitButton" type="button">Exit reader</button>
+      <div class="reader-controls" role="group" aria-label="Reader display">
+        <span class="reader-control-group">
+          <button class="reader-btn reader-btn-quiet" id="fontSmaller" type="button" aria-label="Smaller text">A−</button>
+          <span class="reader-control-label" id="fontStepLabel">Text</span>
+          <button class="reader-btn reader-btn-quiet" id="fontLarger" type="button" aria-label="Larger text">A+</button>
+        </span>
+        <label class="reader-control">Width
+          <select class="reader-select" id="widthSelect" aria-label="Reader content width">
+            <option value="narrow">Narrow</option>
+            <option value="medium">Medium</option>
+            <option value="wide">Wide</option>
+          </select>
+        </label>
+        <label class="reader-control">Font
+          <select class="reader-select" id="fontSelect" aria-label="Reader font">
+            <option value="serif">Serif</option>
+            <option value="sans">Sans</option>
+          </select>
+        </label>
+        <label class="reader-control">Theme
+          <select class="reader-select" id="themeSelect" aria-label="Reader theme">
+            <option value="follow">Follow Manul theme</option>
+            <option value="light">Light</option>
+            <option value="sepia">Sepia</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+      </div>
+    </header>
+    <main class="reader-main" id="readerMain" hidden>
+      <article>
+        <header class="reader-article-head">
+          <h1 id="articleTitle"></h1>
+          <p class="reader-byline" id="articleByline" hidden></p>
+          <p class="reader-meta"><span id="articleSite"></span><span id="articleReadTime"></span></p>
+          <button class="reader-btn" id="loadImagesButton" type="button" hidden>Load images</button>
+        </header>
+        <div class="reader-article" id="articleContent"></div>
+      </article>
+    </main>
+    <p class="reader-state" id="readerLoading">Preparing your reading view…</p>
+    <section class="reader-state" id="readerError" hidden>
+      <h1 id="errorTitle">No readable article on this page</h1>
+      <p id="errorText">Manul could not find an article to read here. The original page is unchanged.</p>
+      <button class="reader-btn" id="errorBackButton" type="button">Back to the original page</button>
+    </section>
+    <div class="toast" id="toast" role="status" aria-live="polite">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path class="toast-check" d="M5 12l5 5L20 7"/>
+        <g class="toast-alert"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3.5v.01"/></g>
+      </svg>
+      <span id="toastText"></span>
+    </div>
+  </div>
+</body>
+</html>

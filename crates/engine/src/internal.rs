@@ -6,6 +6,10 @@ use std::{
     fs,
     path::Path,
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -21,7 +25,7 @@ use wry::{
 
 use crate::{
     INTERNAL_ORIGIN, Result, TabEvent, TabView, autofill::with_web_message, engine_error,
-    is_internal_url,
+    is_internal_url, reader,
 };
 
 /// Which profile-wide data `TabView::clear_browsing_data` removes.
@@ -32,18 +36,27 @@ pub struct ClearData {
     pub cache: bool,
 }
 
-/// A permit applies to the next top-level navigation only.
-pub(crate) struct TabInternal(Rc<RefCell<Option<String>>>);
+/// A permit applies to the next top-level navigation only. The reader
+/// image flag is per-tab state shared with this tab's protocol handler.
+pub(crate) struct TabInternal {
+    permit: Rc<RefCell<Option<String>>>,
+    reader_images_allowed: Arc<AtomicBool>,
+}
 
 impl TabInternal {
     pub(crate) fn allow_navigation(&self, url: &str) {
-        *self.0.borrow_mut() = is_internal_url(url).then(|| url.to_owned());
+        *self.permit.borrow_mut() = is_internal_url(url).then(|| url.to_owned());
+    }
+
+    pub(crate) fn set_reader_images_allowed(&self, allowed: bool) {
+        self.reader_images_allowed.store(allowed, Ordering::Relaxed);
     }
 }
 
 pub(crate) fn configure<'a>(
     builder: WebViewBuilder<'a>,
     _emit: Rc<dyn Fn(TabEvent)>,
+    reader_images_allowed: Arc<AtomicBool>,
 ) -> WebViewBuilder<'a> {
     // On Windows wry installs its protocol filter on each WebView, even
     // when every controller shares the same WebContext and environment.
@@ -51,7 +64,9 @@ pub(crate) fn configure<'a>(
     // WebView2 handlers from receiving them. Manul registers its own below.
     builder
         .with_https_scheme(true)
-        .with_custom_protocol("manul".into(), |_, request| respond(request))
+        .with_custom_protocol("manul".into(), move |_, request| {
+            respond_with(request, reader_images_allowed.load(Ordering::Relaxed))
+        })
 }
 
 /// HTML pages get `data-theme` stamped on `<html>` so the first paint already
@@ -72,18 +87,26 @@ fn themed(mime: &'static str, body: &'static [u8]) -> Cow<'static, [u8]> {
     Cow::Owned(text.replacen(OPEN, &tag, 1).into_bytes())
 }
 
+#[cfg(test)]
 fn respond(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    respond_with(request, false)
+}
+
+fn respond_with(
+    request: Request<Vec<u8>>,
+    reader_images_allowed: bool,
+) -> Response<Cow<'static, [u8]>> {
     let uri = request.uri();
     // wry converts the Windows HTTPS mapping back to manul://localhost.
-    let asset = if uri.scheme_str() == Some("manul")
+    let (asset_path, asset) = if uri.scheme_str() == Some("manul")
         && uri
             .authority()
             .is_some_and(|host| host.as_str() == "localhost")
         && matches!(*request.method(), Method::GET | Method::HEAD)
     {
-        asset(uri.path())
+        (Some(uri.path().to_owned()), asset(uri.path()))
     } else {
-        None
+        (None, None)
     };
     let (status, mime, body) = asset.map_or(
         (
@@ -106,13 +129,12 @@ fn respond(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     headers.insert("X-Content-Type-Options", "nosniff".parse().unwrap());
     headers.insert(
         "Content-Security-Policy",
-        concat!(
-            "default-src 'none'; script-src 'self'; style-src 'self'; ",
-            "style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; ",
-            "frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+        reader::csp_for_path(
+            asset_path.as_deref().unwrap_or_default(),
+            reader_images_allowed,
         )
         .parse()
-        .unwrap(),
+        .expect("static CSP"),
     );
     response
 }
@@ -170,6 +192,12 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/settings" => (html, include_str!("../pages/settings.html").as_bytes()),
         "/settings.css" => (css, include_str!("../pages/settings.css").as_bytes()),
         "/settings.js" => (js, include_str!("../pages/settings.js").as_bytes()),
+        // v0.2.0 Reader view: Mozilla Readability.js v0.6.0 (Apache-2.0),
+        // vendored unmodified; see reader.rs and docs/reader-mode.md.
+        "/vendor/readability.js" => (js, reader::READABILITY_JS),
+        "/reader" => (html, include_str!("../pages/reader.html").as_bytes()),
+        "/reader.css" => (css, include_str!("../pages/reader.css").as_bytes()),
+        "/reader.js" => (js, include_str!("../pages/reader.js").as_bytes()),
         "/Inter-Regular.ttf" => (
             font,
             include_bytes!("../../ui/assets/fonts/Inter-Regular.ttf"),
@@ -211,9 +239,11 @@ fn forwards_internal_ipc(source: &str, message: &[u16]) -> bool {
 pub(crate) fn register(
     core: &ICoreWebView2,
     emit: Rc<dyn Fn(TabEvent)>,
+    reader_images_allowed: Arc<AtomicBool>,
 ) -> windows::core::Result<TabInternal> {
     let permit = Rc::new(RefCell::new(None::<String>));
     let handler_permit = permit.clone();
+    let handler_images = reader_images_allowed.clone();
     let mut token = 0;
     unsafe {
         core.add_NavigationStarting(
@@ -227,6 +257,11 @@ pub(crate) fn register(
                 args.IsRedirected(&mut redirected)?;
                 args.Uri(&mut uri)?;
                 let target = take_pwstr(uri);
+                // Leaving the reader (any navigation whose target is not
+                // the reader page) ends the tab's image opt-in.
+                if !crate::is_reader_url(&target) {
+                    handler_images.store(false, Ordering::Relaxed);
+                }
                 if is_internal_url(&target)
                     && !permits_navigation(
                         &source(&sender).unwrap_or_default(),
@@ -261,7 +296,10 @@ pub(crate) fn register(
             &mut token,
         )?;
     }
-    Ok(TabInternal(permit))
+    Ok(TabInternal {
+        permit,
+        reader_images_allowed,
+    })
 }
 
 /// WebView2 stores Chromium's disk HTTP cache inside its Default profile.
@@ -450,6 +488,28 @@ mod tests {
                     .contains("frame-ancestors 'none'")
             );
         }
+    }
+
+    #[test]
+    fn reader_csp_depends_only_on_the_tab_flag_and_path() {
+        let get = |path: &str, images: bool| {
+            let url = format!("manul://localhost{path}");
+            let response =
+                respond_with(Request::get(url.as_str()).body(Vec::new()).unwrap(), images);
+            response.headers()["Content-Security-Policy"]
+                .to_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert!(!get("/vendor/readability.js", true).contains("data: https:"));
+        let blocked = get("/reader", false);
+        assert!(blocked.contains("img-src 'self' data:;"));
+        assert!(blocked.contains("frame-ancestors 'none'"));
+        let allowed = get("/reader", true);
+        assert!(allowed.contains("img-src 'self' data: https:;"));
+        assert!(allowed.contains("frame-ancestors 'none'"));
+        // No other internal page ever relaxes, flag or not.
+        assert!(!get("/settings", true).contains("data: https:"));
     }
 
     /// v0.1.7: theme assets, marks and the `data-theme` stamp. The only test

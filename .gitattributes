@@ -1,0 +1,3 @@
+# The vendored Readability copy is hash-pinned (see crates/engine/src/reader.rs):
+# never let line-ending conversion change its bytes.
+crates/engine/pages/vendor/readability.js -text
