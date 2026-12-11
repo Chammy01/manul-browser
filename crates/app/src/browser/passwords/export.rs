@@ -53,6 +53,9 @@ const REPARSE_POINT: u32 = 0x400;
 
 /// Prefix a field with `'` when a spreadsheet would read it as a formula:
 /// its first character is one of `= + - @ \t \r`.
+/// (Production writing applies the same check inline in `write_field` to
+/// avoid copying each field; this helper exists for the tests.)
+#[cfg(test)]
 pub(super) fn neutralize(field: &str) -> String {
     if field
         .chars()

@@ -330,14 +330,18 @@ mod tests {
         let no_class = only((false, false, false, false));
         assert!(no_class.validate().is_err());
         for length in [0usize, 7, 65, 1000] {
-            let mut options = GeneratorOptions::default();
-            options.length = length;
+            let options = GeneratorOptions {
+                length,
+                ..Default::default()
+            };
             assert!(options.validate().is_err(), "length {length}");
             assert!(generate(&options).is_err(), "length {length}");
         }
         for length in [MIN_LENGTH, MAX_LENGTH] {
-            let mut options = GeneratorOptions::default();
-            options.length = length;
+            let options = GeneratorOptions {
+                length,
+                ..Default::default()
+            };
             options.validate().unwrap();
         }
     }

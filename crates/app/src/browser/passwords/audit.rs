@@ -507,7 +507,7 @@ mod tests {
         assert!(is_weak("Marigold42", "marigold42", origin));
         // Equal to the site's host label, and to the full host.
         assert!(
-            is_weak("example9", "someone", origin) == false,
+            !is_weak("example9", "someone", origin),
             "label with a digit is not equal"
         );
         assert!(is_weak("ExampleX", "someone", "https://examplex.test"));
