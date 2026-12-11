@@ -17,7 +17,10 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Arc, atomic::{AtomicU64, Ordering}},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -349,10 +352,7 @@ fn load_from(path: &Path, verifier: &ManifestVerifier) -> Option<LoadedLibrary> 
         }
         let mut sources = Vec::with_capacity(manifest.files.len());
         for file in &manifest.files {
-            let (_, text) = cache
-                .sources
-                .iter()
-                .find(|(name, _)| *name == file.path)?;
+            let (_, text) = cache.sources.iter().find(|(name, _)| *name == file.path)?;
             verify(&file.path, text.as_bytes(), &file.sha256).ok()?;
             sources.push((file.path.clone(), text.clone()));
         }
@@ -588,7 +588,11 @@ fn fetch_url(agent: &ureq::Agent, url: &str, cap: u64, hosts: &[&str]) -> Result
         Some(history) => history.iter().map(ToString::to_string).collect(),
         None => vec![response.get_uri().to_string()],
     };
-    if chain.is_empty() || !chain.iter().all(|uri| manifest::https_url_on_hosts(uri, hosts)) {
+    if chain.is_empty()
+        || !chain
+            .iter()
+            .all(|uri| manifest::https_url_on_hosts(uri, hosts))
+    {
         return Err(ShieldsError(format!(
             "scriptlet refresh {url}: redirect outside the allowlist"
         )));

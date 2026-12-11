@@ -237,10 +237,7 @@ impl DocScripts {
         coverage_decision(&CoverageInput {
             registered_host: state.registered.as_ref().map(|r| r.host.as_str()),
             registered_nav: state.registered.as_ref().map_or(0, |r| r.nav),
-            completed_before_doc: state
-                .registered
-                .as_ref()
-                .is_some_and(|r| r.before_doc),
+            completed_before_doc: state.registered.as_ref().is_some_and(|r| r.before_doc),
             current_nav: state.nav_seq,
             url_host: host_of(url).as_deref(),
             main_host: state.main_url.as_deref().and_then(host_of).as_deref(),

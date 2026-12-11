@@ -1244,7 +1244,11 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
         // Both embedded slots verify (the closure reads update_keys in the
         // shipped binary; here the keys are injected the same way via
         // verify_detached with throwaway keys).
-        for keys in [vec![current.as_str(), ""], vec![next.as_str()], vec!["", next.as_str()]] {
+        for keys in [
+            vec![current.as_str(), ""],
+            vec![next.as_str()],
+            vec!["", next.as_str()],
+        ] {
             let key = if keys.iter().any(|k| *k == current.as_str()) {
                 &current_key
             } else {
@@ -1269,22 +1273,35 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
         };
         assert!(verifier(manifest, &sign_manifest(&current_key, manifest)));
         assert!(verifier(manifest, &sign_manifest(&next_key, manifest)));
-        assert!(!verifier(manifest, &sign_manifest(&outsider_key, manifest)), "wrong key");
+        assert!(
+            !verifier(manifest, &sign_manifest(&outsider_key, manifest)),
+            "wrong key"
+        );
         let mut tampered = manifest.to_vec();
         tampered[12] ^= 1;
-        assert!(!verifier(&tampered, &sign_manifest(&current_key, manifest)), "tampered manifest");
+        assert!(
+            !verifier(&tampered, &sign_manifest(&current_key, manifest)),
+            "tampered manifest"
+        );
         let mut bad_sig = sign_manifest(&current_key, manifest);
         bad_sig[40] ^= 1;
         assert!(!verifier(manifest, &bad_sig), "tampered signature");
         // A sums-domain signature must not verify a manifest (and vice versa).
         assert!(!verifier(manifest, &sign(&current_key, manifest)));
         assert_eq!(
-            verify_sums_signature(manifest, &sign_manifest(&current_key, manifest), &[&current]),
+            verify_sums_signature(
+                manifest,
+                &sign_manifest(&current_key, manifest),
+                &[&current]
+            ),
             Err(DownloadError::BadSignature)
         );
         // The shipped verifier is bound to the embedded keys and fails closed
         // for a throwaway signature.
-        assert!(!manifest_verifier()(manifest, &sign_manifest(&outsider_key, manifest)));
+        assert!(!manifest_verifier()(
+            manifest,
+            &sign_manifest(&outsider_key, manifest)
+        ));
     }
 
     #[test]

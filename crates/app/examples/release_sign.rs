@@ -113,15 +113,15 @@ fn verify(sums_path: &str, sig_path: &str, keys: &[String]) -> Result<(), String
 }
 
 fn verify_manifest(manifest_path: &str, sig_path: &str, keys: &[String]) -> Result<(), String> {
-    verify_with(
-        manifest::MANIFEST_SIG_DOMAIN,
-        manifest_path,
-        sig_path,
-        keys,
-    )
+    verify_with(manifest::MANIFEST_SIG_DOMAIN, manifest_path, sig_path, keys)
 }
 
-fn verify_with(domain: &[u8], sums_path: &str, sig_path: &str, keys: &[String]) -> Result<(), String> {
+fn verify_with(
+    domain: &[u8],
+    sums_path: &str,
+    sig_path: &str,
+    keys: &[String],
+) -> Result<(), String> {
     let sums = fs::read(sums_path).map_err(|error| format!("cannot read {sums_path}: {error}"))?;
     let sig = fs::read(sig_path).map_err(|error| format!("cannot read {sig_path}: {error}"))?;
     if sig.is_empty() || sig.len() > MAX_SIG {
@@ -173,7 +173,10 @@ const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 fn sig_line(key: &SigningKey, domain: &[u8], bytes: &[u8]) -> String {
     let mut message = domain.to_vec();
     message.extend_from_slice(bytes);
-    format!("{PREFIX}{}\n", STANDARD.encode(key.sign(&message).to_bytes()))
+    format!(
+        "{PREFIX}{}\n",
+        STANDARD.encode(key.sign(&message).to_bytes())
+    )
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` for a unix timestamp (UTC, civil-from-days).

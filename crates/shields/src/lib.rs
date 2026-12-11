@@ -264,8 +264,7 @@ impl Shields {
             let alt = self.engine.url_cosmetic_resources(&aliased);
             page.generichide = page.generichide || alt.generichide;
             if page.script.is_none() {
-                page.script =
-                    Some(alt.injected_script).filter(|script| !script.is_empty());
+                page.script = Some(alt.injected_script).filter(|script| !script.is_empty());
             }
             let alt_css = hide_css(alt.hide_selectors);
             for line in alt_css.lines() {

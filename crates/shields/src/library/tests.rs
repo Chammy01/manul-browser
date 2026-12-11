@@ -356,7 +356,10 @@ fn youtube_nocookie_direct_visits_get_youtube_scriptlets() {
     ] {
         let text = script(&shields, url);
         assert!(text.contains("jsonPrune"), "{url}: {text}");
-        assert!(text.contains("playerResponse.adPlacements"), "{url}: {text}");
+        assert!(
+            text.contains("playerResponse.adPlacements"),
+            "{url}: {text}"
+        );
     }
     // Lookalikes and other hosts are not aliased.
     for url in [
@@ -412,7 +415,10 @@ fn cached_sources_must_match_their_pins() {
     let mut tampered = sources.clone();
     tampered[0].1.push(' ');
     save(&config, &tampered).unwrap();
-    assert!(load(&config, &never_verify()).is_none(), "tampered source must not load");
+    assert!(
+        load(&config, &never_verify()).is_none(),
+        "tampered source must not load"
+    );
     assert_eq!(status(&config, &never_verify()), LibraryStatus::Missing);
     assert!(fetch_due(&config, &never_verify()));
     // A pinned file missing from the cache: also missing.
@@ -587,7 +593,10 @@ fn manifest_signature_accepts_and_rejects() {
 fn manifest_sequence_and_floor_rules() {
     assert_eq!(manifest::MIN_MANIFEST_SEQUENCE, 1);
     assert!(manifest::sequence_acceptable(1, 0));
-    assert!(!manifest::sequence_acceptable(1, 1), "replay of the active one");
+    assert!(
+        !manifest::sequence_acceptable(1, 1),
+        "replay of the active one"
+    );
     assert!(!manifest::sequence_acceptable(0, 0), "below the floor");
     assert!(manifest::sequence_acceptable(9, 3));
     assert!(!manifest::sequence_acceptable(3, 9), "rollback");
@@ -604,10 +613,7 @@ fn manifest_url_allowlist_is_https_only() {
         manifest::MANIFEST_HOSTS
     ));
     let url = manifest::file_url(TEST_COMMIT, "resources/set-constant.js").unwrap();
-    assert!(manifest::https_url_on_hosts(
-        &url,
-        manifest::SOURCE_HOSTS
-    ));
+    assert!(manifest::https_url_on_hosts(&url, manifest::SOURCE_HOSTS));
     for bad in [
         "http://github.com/x",
         "https://evil.example/x",
@@ -642,7 +648,10 @@ fn refresh_schedule_weekly_with_daily_failure_backoff() {
         !refresh_due_at(now, Some(at(30)), Some(at(0))),
         "failed just now: 24 h backoff"
     );
-    assert!(refresh_due_at(now, Some(at(30)), Some(at(2))), "backoff over");
+    assert!(
+        refresh_due_at(now, Some(at(30)), Some(at(2))),
+        "backoff over"
+    );
     assert!(
         !refresh_due_at(now, Some(now + day), None),
         "future marker counts as recent"
@@ -704,11 +713,7 @@ fn refresh_installs_then_prev_fallback_on_tamper() {
     let mut value: serde_json::Value =
         serde_json::from_slice(&fs::read(cache_path(&config)).unwrap()).unwrap();
     value["sig"] = serde_json::Value::String("manul-sig-v1 AAAA\n".into());
-    fs::write(
-        cache_path(&config),
-        serde_json::to_vec(&value).unwrap(),
-    )
-    .unwrap();
+    fs::write(cache_path(&config), serde_json::to_vec(&value).unwrap()).unwrap();
     assert_eq!(active_sequence(&config, &verifier), 1);
     assert_eq!(load(&config, &verifier).unwrap().len(), mini().len());
 }
@@ -749,7 +754,14 @@ fn refresh_failures_roll_back_and_back_off() {
     let (_, _, sig2) = test_sign(1, manifest::MANIFEST_SIG_DOMAIN, &bytes2);
     let mut wrong = sources2.clone();
     wrong[0].1.push_str("// tampered after hashing\n");
-    assert!(refresh_with(&config, &verifier, &fake_fetch(bytes2.clone(), sig2.clone(), wrong)).is_err());
+    assert!(
+        refresh_with(
+            &config,
+            &verifier,
+            &fake_fetch(bytes2.clone(), sig2.clone(), wrong)
+        )
+        .is_err()
+    );
     assert_eq!(fs::read(cache_path(&config)).unwrap(), before);
     assert_eq!(active_sequence(&config, &verifier), 1);
     assert!(!refresh_due(&config), "failure marker backs off 24 h");
@@ -766,19 +778,25 @@ fn refresh_failures_roll_back_and_back_off() {
     // Bad signature: rejected before anything is parsed or downloaded.
     let _ = fs::remove_file(config.data_dir.join(FAILURE_MARKER));
     let (_, _, sig_forged) = test_sign(9, manifest::MANIFEST_SIG_DOMAIN, &bytes2);
-    assert!(refresh_with(
-        &config,
-        &verifier,
-        &fake_fetch(bytes2.clone(), sig_forged, sources2.clone())
-    )
-    .is_err());
+    assert!(
+        refresh_with(
+            &config,
+            &verifier,
+            &fake_fetch(bytes2.clone(), sig_forged, sources2.clone())
+        )
+        .is_err()
+    );
     assert_eq!(fs::read(cache_path(&config)).unwrap(), before);
 
     // Not newer than the active library: Ok, current resources, no swap.
     let _ = fs::remove_file(config.data_dir.join(FAILURE_MARKER));
-    let resources = refresh_with(&config, &verifier, &fake_fetch(bytes1.clone(), sig1, sources1))
-        .unwrap()
-        .unwrap();
+    let resources = refresh_with(
+        &config,
+        &verifier,
+        &fake_fetch(bytes1.clone(), sig1, sources1),
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(resources.len(), mini().len());
     assert_eq!(active_sequence(&config, &verifier), 1);
     assert_eq!(fs::read(cache_path(&config)).unwrap(), before);

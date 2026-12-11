@@ -36,8 +36,7 @@ pub const MIN_MANIFEST_SEQUENCE: u64 = 1;
 pub const MANIFEST_URL: &str =
     "https://github.com/Chammy01/manul-browser/releases/latest/download/scriptlets-manifest.json";
 /// The detached signature of [`MANIFEST_URL`].
-pub const MANIFEST_SIG_URL: &str =
-    "https://github.com/Chammy01/manul-browser/releases/latest/download/scriptlets-manifest.json.sig";
+pub const MANIFEST_SIG_URL: &str = "https://github.com/Chammy01/manul-browser/releases/latest/download/scriptlets-manifest.json.sig";
 const RAW_BASE_URL: &str = "https://raw.githubusercontent.com/gorhill/uBlock";
 
 /// One manifest file entry.
@@ -186,9 +185,9 @@ pub fn valid_path(path: &str) -> bool {
         && path
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'/'))
-        && path.split('/').all(|segment| {
-            !segment.is_empty() && segment != "." && segment != ".."
-        })
+        && path
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
 /// The raw.githubusercontent.com URL of a manifest file at its commit.
@@ -212,9 +211,11 @@ pub fn https_url_on_hosts(url: &str, hosts: &[&str]) -> bool {
     parsed.scheme() == "https"
         && parsed.username().is_empty()
         && parsed.port().is_none()
-        && parsed
-            .host_str()
-            .is_some_and(|host| hosts.iter().any(|allowed| allowed.eq_ignore_ascii_case(host)))
+        && parsed.host_str().is_some_and(|host| {
+            hosts
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(host))
+        })
 }
 
 /// Hosts a GitHub release-asset download may end up on (initial URL plus the

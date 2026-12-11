@@ -940,7 +940,10 @@ impl Browser {
             Action::UpdateLists => self.start_list_update(),
             Action::ListsReady => self.install_list_update(),
             Action::ListsTick => {
-                let due = update_due(&self.shields.borrow().config, &crate::update::manifest_verifier());
+                let due = update_due(
+                    &self.shields.borrow().config,
+                    &crate::update::manifest_verifier(),
+                );
                 if should_refresh(due, self.refresh.in_flight.get(), self.kind.is_private()) {
                     self.start_list_update();
                 }
@@ -1123,7 +1126,11 @@ impl Browser {
                 .iter()
                 .map(|list| list.name.clone())
                 .collect();
-            (shields.config.clone(), names, crate::update::manifest_verifier())
+            (
+                shields.config.clone(),
+                names,
+                crate::update::manifest_verifier(),
+            )
         };
         let (tx, rx) = mpsc::channel();
         let window = self.window.clone();
