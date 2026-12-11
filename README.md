@@ -24,18 +24,31 @@ At 10 tabs Manul's five samples ranged 233-281 MiB. Earlier runs on the same mac
 
 ## Features
 
-Tabs (pin, mute, drag-reorder, duplicate, sleep; optional vertical sidebar via Settings -> Tabs & memory), find in page, command palette, bookmarks (import and export),
-history, downloads (pause/resume, SHA-256), containers, private windows, Shields (ad and tracker
-blocking), strict DNS-over-HTTPS option, cookie auto-delete, per-site fingerprint protection,
-Element Zapper (`Alt+Shift+Z`), Reader view (`Ctrl+Alt+R`, images blocked until you load them),
-per-tab memory view, crash and hang recovery with session restore,
-and address-bar suggestions — switch to an open tab, bookmarks, history with inline completion and
-recent searches (never recorded in private windows; toggle and
-clear them in Settings -> Search engine, and Clear browsing data removes them too). Six themes
-(Settings -> Appearance): Manul Dark (default), Liquid Glass, Kawaii, Sci-Fi, Cozy Cottage and
-Old-School. Each theme has its own new tab page: favorite and recent sites (pin, hide with Undo,
-full keyboard control) in a sideways-scrolling strip in five themes (Manul Dark keeps its
-coverflow gallery) over an animated background that pauses 25 s after your last input.
+**Browsing**
+- Tabs: pin, mute, drag to reorder, duplicate, sleep, per-tab memory view, and an optional vertical
+  sidebar (Settings -> Tabs & memory).
+- Address bar with suggestions: open tabs, bookmarks, history with inline completion, and recent
+  searches. Command palette, find in page, bookmarks (import and export), history, and downloads
+  with pause/resume and SHA-256.
+- Reader view (`Ctrl+Alt+R`, images blocked until you load them) and Element Zapper (`Alt+Shift+Z`).
+- Crash and hang recovery with session restore.
+
+**Privacy and security**
+- Shields: ad and tracker blocking, plus uBlock Origin scriptlets for YouTube ads.
+- Per-site fingerprint protection, cookie auto-delete, and an optional strict DNS-over-HTTPS mode.
+- Containers keep sites' cookies and storage apart. Private windows record nothing: no history,
+  no searches, no saved passwords.
+- Saved passwords are encrypted (AES-256-GCM) and unlocked with Windows Hello. Manul can suggest a
+  strong password on sign-up forms. See [Saved passwords](#saved-passwords).
+- Updates are only installed after you click, and only if the checksums carry a valid signature from
+  Manul's release keys.
+- The Windows build is hardened with Control Flow Guard and restricted DLL loading.
+
+**Looks**
+- Six themes: Manul Dark (default), Liquid Glass, Kawaii, Sci-Fi, Cozy Cottage and Old-School.
+  Each has its own new tab page with favorite and recent sites (pin, hide with Undo, full keyboard
+  control) over a subtle animated background that pauses when you stop using it. See
+  [Themes](#themes).
 
 ## Themes
 
@@ -64,21 +77,21 @@ Check either file against `SHA256SUMS.txt`, for example
 `certutil -hashfile ManulSetup-0.2.2.exe SHA256`. Since v0.1.9 every release also carries
 `SHA256SUMS.txt.sig`, an Ed25519 signature over the checksum list.
 
-You need the Microsoft Edge WebView2 Runtime, which comes preinstalled on Windows 11. **The
-installer and the exe are not code-signed with a Windows certificate**, so Windows SmartScreen will
-warn on first run: click **More info -> Run anyway**. Manul asks GitHub once a day whether a newer
-release exists and shows it in the menu and Settings -> About (turn this off there). Installed copies
-offer **Download & restart to update**, and **Check for updates** in Settings -> About checks right
-away (even with the daily check off) and updates the same way, asking first if private windows or
-downloads would be closed. Manul downloads the installer only after one of those clicks, checks
-that `SHA256SUMS.txt` carries a valid signature from Manul's release keys (built into the app), checks
-the installer against it, closes, upgrades and reopens with your tabs. Updates from v0.1.8 or earlier
-still use the old checksum-only check once; from v0.1.9 on, an unsigned or wrongly signed
-release is refused.
-The portable zip only links to the release page: replace the exe to update.
-The installer registers Manul in Windows Settings -> Default apps (you still pick it there; see
-[`docs/default-browser-spec.md`](docs/default-browser-spec.md)). The portable zip does not
-register anything. Release notes: [`docs/release-notes-v0.2.2.md`](docs/release-notes-v0.2.2.md).
+Good to know:
+
+- Needs the Microsoft Edge WebView2 Runtime, which is preinstalled on Windows 11.
+- The installer and exe are not code-signed with a Windows certificate, so SmartScreen warns on
+  first run: click **More info -> Run anyway**.
+- Manul checks GitHub once a day for a new release (turn it off in Settings -> About). **Check for
+  updates** there checks right away.
+- Updates install only after you click **Download & restart to update**. Manul verifies the
+  installer against a signed `SHA256SUMS.txt` (release keys are built into the app), then upgrades
+  and reopens with your tabs.
+- The portable zip only links to the release page: replace the exe to update.
+- The installer registers Manul under Windows Settings -> Default apps (you still pick it there, see
+  [`docs/default-browser-spec.md`](docs/default-browser-spec.md)); the zip registers nothing.
+
+Release notes: [`docs/release-notes-v0.2.2.md`](docs/release-notes-v0.2.2.md).
 
 ## Saved passwords
 
@@ -101,15 +114,14 @@ page has "Reset vault"), so keep your sign-in info somewhere else too.
 
 ## Known limitations
 
-Shields runs uBlock Origin scriptlets (built-in pin uBO 1.77.4, refreshable between releases
-from a signed manifest, see [`docs/shields-scriptlets.md`](docs/shields-scriptlets.md)) to remove
-YouTube's ad data on youtube.com and direct `youtube-nocookie.com` pages. This relies on trusted
-scriptlets, which run only from the two official uBlock Origin lists ("uBlock filters" and
-"Quick fixes"), use pinned/signed and hash-checked scriptlet code, and apply wherever those
-lists target, not only YouTube. They are on by default; turn them off in Settings -> Filter lists
-for strict mode (YouTube video ads then come back).
-Embedded players on other sites' pages are not covered (WebView2 offers no per-frame
-document-start script API), and YouTube can change how it serves ads at any time.
+- Shields runs uBlock Origin scriptlets (pinned uBO 1.77.4, refreshed from a signed manifest, see
+  [`docs/shields-scriptlets.md`](docs/shields-scriptlets.md)) to remove YouTube ad data on
+  youtube.com and youtube-nocookie.com.
+- Scriptlets run only from the two official uBlock lists, use hash-checked code, and apply wherever
+  those lists target. They are on by default; turn them off in Settings -> Filter lists for strict
+  mode (YouTube video ads then come back).
+- Embedded players on other sites are not covered (WebView2 has no per-frame document-start script
+  API), and YouTube can change how it serves ads at any time.
 
 ## Build from source
 
