@@ -146,6 +146,7 @@ function siteEl(site, index) {
 }
 
 function renderSites() {
+  finishGalleryDrag(false);
   closeMenu(false);
   theme = themeKey();
   layout = layoutOf(theme);
@@ -252,13 +253,24 @@ function renderDesktop() {
 }
 
 /* ---------- gallery geometry (spec 4.1; names stay flat) */
-function placeGallery(animate = true) {
+function galleryGeometry() {
+  return {
+    reach: narrow ? 1 : 3,
+    side: narrow ? 118 : 150,
+    step: narrow ? 60 : 86,
+  };
+}
+
+// dragSteps shifts the coverflow fractionally while the pointer drags it
+// (0 for every settled placement). Integer offsets keep the exact settled
+// transforms; fractional ones interpolate centre-to-neighbour distances,
+// opacity and rotation so the tiles follow the pointer without jumps.
+function placeGallery(animate = true, dragSteps = 0) {
   const n = sites.length;
   const arc = n <= 3;
   const spacing = narrow ? Math.max(120, Math.min(176, (innerWidth - 152) / Math.max(1, n - 1))) : 176;
-  const reach = narrow ? 1 : 3;
-  const side = narrow ? 118 : 150;
-  const step = narrow ? 60 : 86;
+  const { reach, side, step } = galleryGeometry();
+  const opacities = [1, 0.8, 0.55, 0.3, 0];
   for (const el of apps.querySelectorAll('.site')) {
     const i = Number(el.dataset.i);
     const tile = el.querySelector('.tile');
@@ -269,17 +281,21 @@ function placeGallery(animate = true) {
       tile.style.opacity = 1;
       tile.style.setProperty('--ry', `${-d * 12}deg`);
     } else {
-      const d = i - center;
+      const d = i - center - dragSteps;
       const a = Math.abs(d);
       const s = Math.sign(d);
       const visible = a <= reach;
-      el.style.transform = `translateX(${d === 0 ? 0 : s * (side + (a - 1) * step)}px) translateZ(${-a * 90}px)`;
+      const reachX = a <= 1 ? a * side : side + (a - 1) * step;
+      el.style.transform = `translateX(${s * reachX}px) translateZ(${-a * 90}px)`;
       // Opacity sits on the tile: on a preserve-3d parent it would flatten the scene.
-      tile.style.opacity = visible ? [1, 0.8, 0.55, 0.3][a] : 0;
+      const clamped = Math.min(a, opacities.length - 1);
+      const lo = Math.floor(clamped);
+      const hi = Math.min(lo + 1, opacities.length - 1);
+      tile.style.opacity = opacities[lo] + (opacities[hi] - opacities[lo]) * (clamped - lo);
       el.style.pointerEvents = visible ? '' : 'none';
-      el.style.zIndex = 10 - a;
-      el.classList.toggle('center', d === 0);
-      tile.style.setProperty('--ry', `${-s * 38}deg`);
+      el.style.zIndex = Math.round(10 - a);
+      el.classList.toggle('center', Math.round(d) === 0);
+      tile.style.setProperty('--ry', `${(a <= 1 ? -d * 38 : -s * 38).toFixed(2)}deg`);
     }
     if (!animate) requestAnimationFrame(() => { el.style.transition = ''; tile.style.transition = ''; });
   }
@@ -288,7 +304,7 @@ function placeGallery(animate = true) {
     apps.querySelector('.g-arrow.next').disabled = center === n - 1;
     [...dots.children].forEach((dot, i) => dot.setAttribute('aria-current', i === center));
   }
-  caption(arc ? focusIdx : center);
+  caption(arc ? focusIdx : Math.max(0, Math.min(n - 1, Math.round(center + dragSteps))));
 }
 
 function caption(index) {
@@ -448,6 +464,118 @@ apps.addEventListener('wheel', (event) => {
   setCenter(center + Math.sign(movement));
 }, { passive: false });
 
+/* ---------- coverflow mouse drag (Manul Dark gallery only) ----------
+   Press-and-drag follows the pointer fractionally; releasing settles via
+   setCenter(), the same path arrows, dots, wheel and keys already use.
+   Capture is taken only past the click threshold, so a plain click keeps
+   its original target and behaviour. After a real drag the following click
+   is swallowed by the capture-phase guard below (cleared on the next
+   pointerdown or after 500 ms). Decision logic lives in newtab-drag.js. */
+const NTAB_DRAG = (typeof window !== 'undefined' && window.NtabDrag) || null;
+const dragClickGuard = NTAB_DRAG ? NTAB_DRAG.createClickGuard() : null;
+let galleryDrag = null;
+let suppressTimer;
+const galleryDraggable = () => Boolean(NTAB_DRAG && layout === 'gallery' && sites.length > 3);
+
+function finishGalleryDrag(commit = true, velocityX = 0) {
+  const drag = galleryDrag;
+  if (!drag) return;
+  galleryDrag = null;
+  apps.classList.remove('dragging');
+  if (drag.captured) {
+    try { apps.releasePointerCapture(drag.pointerId); } catch { /* already released */ }
+  }
+  if (!drag.active) return;
+  for (const el of apps.querySelectorAll('.site, .tile')) el.style.transition = '';
+  if (!commit) {
+    placeGallery(motionOn());
+    return;
+  }
+  if (dragClickGuard) {
+    dragClickGuard.arm();
+    clearTimeout(suppressTimer);
+    suppressTimer = setTimeout(() => dragClickGuard.clear(), 500);
+  }
+  const { side, step } = galleryGeometry();
+  const target = NTAB_DRAG.targetIndexForDrag({
+    center: drag.center,
+    count: sites.length,
+    dx: drag.lastX - drag.startX,
+    velocityX,
+    firstStep: side,
+    step,
+  });
+  setCenter(target);
+}
+
+apps.addEventListener('pointerdown', (event) => {
+  if (dragClickGuard) {
+    dragClickGuard.clear();
+    clearTimeout(suppressTimer);
+  }
+  if (!galleryDraggable() || galleryDrag) return;
+  if (!event.isPrimary || event.button !== 0) return;
+  if (event.target.closest?.('.hide, .g-arrow, .s-arrow, button')) return;
+  galleryDrag = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    lastX: event.clientX,
+    center,
+    captured: false,
+    active: false,
+    samples: [{ x: event.clientX, t: performance.now() }],
+  };
+});
+
+apps.addEventListener('pointermove', (event) => {
+  const drag = galleryDrag;
+  if (!drag || !galleryDraggable() || event.pointerId !== drag.pointerId) return;
+  const now = performance.now();
+  drag.lastX = event.clientX;
+  drag.samples.push({ x: event.clientX, t: now });
+  drag.samples = drag.samples.filter((s) => now - s.t <= 300);
+  const dx = event.clientX - drag.startX;
+  const dy = event.clientY - drag.startY;
+  if (!drag.active) {
+    if (!NTAB_DRAG.dragExceedsThreshold(dx, dy)) return;
+    drag.active = true;
+    try {
+      apps.setPointerCapture(event.pointerId);
+      drag.captured = true;
+    } catch { /* pointer is already gone; moves still arrive while over apps */ }
+    apps.classList.add('dragging');
+    apps.querySelectorAll('.site').forEach(resetTilt);
+    event.preventDefault();
+  }
+  const offset = NTAB_DRAG.resistedDragOffset(dx, drag.center, sites.length);
+  placeGallery(false, offset / galleryGeometry().side);
+});
+
+apps.addEventListener('pointerup', (event) => {
+  const drag = galleryDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  if (!drag.active) { galleryDrag = null; return; }
+  finishGalleryDrag(true, NTAB_DRAG.dragVelocity(drag.samples));
+});
+apps.addEventListener('pointercancel', (event) => {
+  if (galleryDrag && event.pointerId === galleryDrag.pointerId) finishGalleryDrag(true, 0);
+});
+apps.addEventListener('lostpointercapture', (event) => {
+  if (galleryDrag?.active && event.pointerId === galleryDrag.pointerId) finishGalleryDrag(true, 0);
+});
+addEventListener('blur', () => { if (galleryDrag) finishGalleryDrag(true, 0); });
+apps.addEventListener('dragstart', (event) => {
+  if (galleryDraggable()) event.preventDefault();
+});
+document.addEventListener('click', (event) => {
+  if (!dragClickGuard?.armed || !apps.contains(event.target)) return;
+  dragClickGuard.consume();
+  clearTimeout(suppressTimer);
+  event.preventDefault();
+  event.stopPropagation();
+}, true);
+
 // Pointer-following tilt (D18): Manul Dark only, max 8 deg, rAF-throttled, only with motion on.
 let tiltFrame = 0;
 let tiltLast = null;
@@ -459,7 +587,7 @@ function resetTilt(el) {
   tile.style.setProperty('--sx', '0%');
 }
 apps.addEventListener('pointermove', (event) => {
-  if (layout !== 'gallery' || !motionOn()) return;
+  if (galleryDrag || layout !== 'gallery' || !motionOn()) return;
   const el = event.target.closest('.site');
   if (!el) return;
   tiltLast = { el, x: event.clientX, y: event.clientY };

@@ -187,6 +187,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/newtab" => (html, include_str!("../pages/newtab.html").as_bytes()),
         "/newtab.css" => (css, include_str!("../pages/newtab.css").as_bytes()),
         "/newtab.js" => (js, include_str!("../pages/newtab.js").as_bytes()),
+        "/newtab-drag.js" => (js, include_str!("../pages/newtab-drag.js").as_bytes()),
         // v0.1.8: per-theme new-tab presentation and motion (newtab only).
         "/newtab-themes.css" => (css, include_str!("../pages/newtab-themes.css").as_bytes()),
         "/settings" => (html, include_str!("../pages/settings.html").as_bytes()),
@@ -860,6 +861,30 @@ mod tests {
             .filter(|color| !known.contains(color))
             .collect();
         assert!(unknown.is_empty(), "unlisted literals: {unknown:?}");
+    }
+
+    /// The coverflow drag decisions in pages/newtab-drag.js have a node suite
+    /// (newtab-drag.test.cjs). It runs here when node is on PATH and skips
+    /// when it is not, mirroring the reader sanitizer suite so the cargo
+    /// gate never depends on a JS runtime.
+    #[test]
+    fn node_newtab_drag_suite_passes_when_node_is_available() {
+        assert!(asset("/newtab-drag.js").is_some());
+        let html = std::str::from_utf8(asset("/newtab").unwrap().1).unwrap();
+        let drag_at = html.find("/newtab-drag.js").expect("drag script wired");
+        let main_at = html.find("/newtab.js").expect("newtab script wired");
+        assert!(drag_at < main_at, "drag helpers must load before newtab.js");
+        let script =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("pages/newtab-drag.test.cjs");
+        match std::process::Command::new("node").arg(&script).output() {
+            Ok(output) => assert!(
+                output.status.success(),
+                "node newtab drag suite failed:\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("could not run node for the newtab drag suite: {error}"),
+        }
     }
 
     #[test]
