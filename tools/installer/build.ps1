@@ -5,7 +5,7 @@
 param(
   [string]$Exe = 'E:\cargo-target\release\manul.exe',
   [string]$OutDir = 'E:\cargo-target\dist\installer',
-  [string]$Version = '0.2.0',
+  [string]$Version = '0.2.1',
   # Also build manul-v<version>-win-x64.zip (manul.exe, LICENSE, README.txt at the root).
   [switch]$Zip,
   # Path to the offline release private key (base64 seed file from `release_sign keygen`).

@@ -1,7 +1,7 @@
 ; Manul per-user installer (Inno Setup 6). Build with tools/installer/build.ps1.
 ; Registers Manul under Windows Settings > Default apps (HKCU only; never writes UserChoice).
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.2.1"
 #endif
 #ifndef ExePath
   #error ExePath not defined. Use build.ps1.
