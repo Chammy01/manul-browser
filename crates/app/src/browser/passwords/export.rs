@@ -25,17 +25,17 @@ use std::{
     ffi::OsString,
     fs::OpenOptions,
     io::Write,
-    os::windows::{
-        ffi::OsStringExt,
-        fs::MetadataExt,
-    },
+    os::windows::{ffi::OsStringExt, fs::MetadataExt},
     path::{Path, PathBuf},
 };
 
 use windows::{
     Win32::{
         Foundation::HWND,
-        System::{Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree}, SystemInformation::GetLocalTime},
+        System::{
+            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
+            SystemInformation::GetLocalTime,
+        },
         UI::Shell::{
             Common::COMDLG_FILTERSPEC, FOS_FORCEFILESYSTEM, FileSaveDialog, IFileSaveDialog,
             SIGDN_FILESYSPATH,
@@ -54,7 +54,11 @@ const REPARSE_POINT: u32 = 0x400;
 /// Prefix a field with `'` when a spreadsheet would read it as a formula:
 /// its first character is one of `= + - @ \t \r`.
 pub(super) fn neutralize(field: &str) -> String {
-    if field.chars().next().is_some_and(|first| DANGEROUS.contains(&first)) {
+    if field
+        .chars()
+        .next()
+        .is_some_and(|first| DANGEROUS.contains(&first))
+    {
         format!("'{field}")
     } else {
         field.to_owned()
@@ -76,7 +80,11 @@ pub(super) fn deneutralize_bytes(field: &[u8]) -> &[u8] {
 
 fn write_field(out: &mut Vec<u8>, field: &str) {
     out.push(b'"');
-    if field.chars().next().is_some_and(|first| DANGEROUS.contains(&first)) {
+    if field
+        .chars()
+        .next()
+        .is_some_and(|first| DANGEROUS.contains(&first))
+    {
         out.push(b'\'');
     }
     for ch in field.chars() {
@@ -134,7 +142,11 @@ pub(super) fn site_name(origin: &str) -> String {
         .split(':')
         .next()
         .unwrap_or("");
-    if host.is_empty() { origin.to_owned() } else { host.to_owned() }
+    if host.is_empty() {
+        origin.to_owned()
+    } else {
+        host.to_owned()
+    }
 }
 
 /// Open the save dialog (pattern from `bookmark_export.rs`), defaulting to
@@ -177,7 +189,10 @@ fn refuse_reparse_points(path: &Path) -> AppResult {
     let mut current: Option<&Path> = Some(path);
     while let Some(part) = current {
         if is_reparse(part) {
-            return Err("Refusing to write the export through a reparse point. Choose another folder.".into());
+            return Err(
+                "Refusing to write the export through a reparse point. Choose another folder."
+                    .into(),
+            );
         }
         current = part.parent();
     }
@@ -264,7 +279,12 @@ mod tests {
             ("b.test", "https://b.test", "-dash", "@atpass9"),
             ("c.test", "https://c.test", "\ttabuser", "-minuspass"),
             ("d.test", "https://d.test", "'quoted", "'twas-a-pass"),
-            ("e.test", "https://e.test", "comma,user", "with\"quote,and\r\nnewline"),
+            (
+                "e.test",
+                "https://e.test",
+                "comma,user",
+                "with\"quote,and\r\nnewline",
+            ),
         ];
         let mut writer = CsvWriter::new();
         for row in rows {

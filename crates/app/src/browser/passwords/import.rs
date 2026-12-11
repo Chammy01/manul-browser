@@ -138,14 +138,16 @@ pub(super) fn parse(input: &str) -> AppResult<(Vec<Login>, usize)> {
             // the neutralized characters (the exact inverse in export.rs).
             // A password that legitimately starts with `'` before an
             // ordinary character is untouched.
-            let origin = TabView::login_origin(std::str::from_utf8(
-                super::export::deneutralize_bytes(&fields[url]),
-            ).ok()?)?;
-            let username = std::str::from_utf8(super::export::deneutralize_bytes(&fields[username]))
-                .ok()?
-                .to_owned();
+            let origin = TabView::login_origin(
+                std::str::from_utf8(super::export::deneutralize_bytes(&fields[url])).ok()?,
+            )?;
+            let username =
+                std::str::from_utf8(super::export::deneutralize_bytes(&fields[username]))
+                    .ok()?
+                    .to_owned();
             let password =
-                String::from_utf8(super::export::deneutralize_bytes(&fields[password]).to_vec()).ok()?;
+                String::from_utf8(super::export::deneutralize_bytes(&fields[password]).to_vec())
+                    .ok()?;
             Some(Login {
                 origin,
                 username,

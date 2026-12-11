@@ -32,7 +32,8 @@ pub(super) struct OsByteSource;
 impl ByteSource for OsByteSource {
     fn next_byte(&mut self) -> Result<u8, String> {
         let mut byte = [0u8; 1];
-        getrandom::fill(&mut byte).map_err(|error| format!("The system random generator failed: {error}"))?;
+        getrandom::fill(&mut byte)
+            .map_err(|error| format!("The system random generator failed: {error}"))?;
         Ok(byte[0])
     }
 }
@@ -203,7 +204,9 @@ mod tests {
     }
     impl ByteSource for Fake {
         fn next_byte(&mut self) -> Result<u8, String> {
-            self.0.pop_front().ok_or_else(|| "fake source exhausted".into())
+            self.0
+                .pop_front()
+                .ok_or_else(|| "fake source exhausted".into())
         }
     }
 
@@ -238,7 +241,10 @@ mod tests {
                     password.bytes().any(|b| b.is_ascii_digit()),
                     password.bytes().any(|b| b.is_ascii_punctuation()),
                 );
-                assert_eq!((flags.0, flags.1, flags.2, flags.3), (has_lower, has_upper, has_digit, has_symbol));
+                assert_eq!(
+                    (flags.0, flags.1, flags.2, flags.3),
+                    (has_lower, has_upper, has_digit, has_symbol)
+                );
             }
         }
         let default = generate(&GeneratorOptions::default()).unwrap();
@@ -247,14 +253,24 @@ mod tests {
 
     #[test]
     fn only_allowed_characters_appear_and_ambiguous_ones_can_be_avoided() {
-        let mut options = GeneratorOptions { length: 64, ..Default::default() };
+        let mut options = GeneratorOptions {
+            length: 64,
+            ..Default::default()
+        };
         options.avoid_ambiguous = true;
         for _ in 0..20 {
             let password = generate(&options).unwrap();
-            assert!(!password.bytes().any(|b| AMBIGUOUS.contains(&b)), "{}", &*password);
+            assert!(
+                !password.bytes().any(|b| AMBIGUOUS.contains(&b)),
+                "{}",
+                &*password
+            );
             for byte in password.bytes() {
                 assert!(
-                    LOWER.contains(&byte) || UPPER.contains(&byte) || DIGITS.contains(&byte) || SYMBOLS.contains(&byte),
+                    LOWER.contains(&byte)
+                        || UPPER.contains(&byte)
+                        || DIGITS.contains(&byte)
+                        || SYMBOLS.contains(&byte),
                     "unexpected byte {byte}"
                 );
             }
@@ -268,7 +284,14 @@ mod tests {
     fn rejection_sampling_skips_bytes_at_or_above_the_limit() {
         // Digits only: pool size 10, limit = 256 - 6 = 250. Bytes 250 and 255
         // must be rejected, not taken modulo 10.
-        let options = GeneratorOptions { length: 8, lower: false, upper: false, digits: true, symbols: false, avoid_ambiguous: false };
+        let options = GeneratorOptions {
+            length: 8,
+            lower: false,
+            upper: false,
+            digits: true,
+            symbols: false,
+            avoid_ambiguous: false,
+        };
         // 1 guaranteed + 7 fill picks (with two rejected bytes first), then
         // 7 shuffle picks. All-zero shuffle bytes swap each i with index 0.
         let mut bytes = vec![250u8, 255, 3 /* guaranteed '3' */];
@@ -283,7 +306,14 @@ mod tests {
     #[test]
     fn shuffle_uses_fisher_yates_with_the_scripted_bytes() {
         // Lower only, pool 26, limit = 256 - 22 = 234.
-        let options = GeneratorOptions { length: 8, lower: true, upper: false, digits: false, symbols: false, avoid_ambiguous: false };
+        let options = GeneratorOptions {
+            length: 8,
+            lower: true,
+            upper: false,
+            digits: false,
+            symbols: false,
+            avoid_ambiguous: false,
+        };
         // Picks a..h (bytes 0..8), then shuffle indices: for i=7..=1 use
         // bytes that map to j = i (self-swap) except the last byte maps to 0.
         let mut bytes: Vec<u8> = (0u8..8).collect();

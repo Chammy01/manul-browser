@@ -5,6 +5,8 @@
   let lockTimer;
   let busy = false;
   let refreshVersion = 0;
+  let auditFilter = 'all';
+  let generatedPassword = '';
   const mask = '••••••••••';
   const text = (element, value, className) => {
     const node = document.createElement(element);
@@ -50,11 +52,44 @@
     byId('neverCount').textContent = data.never.length;
     byId('importButton').disabled = data.private;
     if (data.private) byId('importWarning').textContent = 'Import passwords in a regular window.';
+    byId('exportButton').disabled = data.private;
+    byId('exportWarning').hidden = !data.private;
+    byId('auditButton').disabled = !data.rows.length;
+    byId('auditSummary').hidden = !data.audit;
+    byId('auditFilters').hidden = !data.audit;
+    if (data.audit) {
+      byId('auditSummary').textContent = data.audit.weak + ' weak · ' + data.audit.reused + ' reused';
+    }
     renderSaved();
     renderNever();
     renderLock(data.remaining, data.vault, data.hello);
   }
+  function clearAuditUi() {
+    // Audit flags live only until the vault locks (the backend drops its
+    // cache at the same points), so the page drops them here too.
+    auditFilter = 'all';
+    for (const chip of document.querySelectorAll('[data-audit-filter]')) {
+      chip.setAttribute('aria-pressed', String(chip.dataset.auditFilter === 'all'));
+    }
+    byId('auditSummary').hidden = true;
+    byId('auditFilters').hidden = true;
+    if (data?.rows) {
+      for (const row of data.rows) {
+        row.weak = false;
+        row.reusedCount = 0;
+      }
+      if (data.audit) data.audit = null;
+    }
+  }
   function conceal() {
+    clearAuditUi();
+    generatedPassword = '';
+    const generated = byId('genOutput');
+    if (generated) {
+      generated.value = '';
+      generated.hidden = true;
+    }
+    byId('genCopyButton').disabled = true;
     for (const node of document.querySelectorAll('.revealed')) {
       node.textContent = mask;
       node.classList.remove('revealed');
@@ -66,6 +101,7 @@
       form.reset();
       form.remove();
     }
+    if (data) renderSaved();
   }
   // v2 vault state: 'v1' (Windows account only), 'locked' or 'unlocked'.
   let vaultState = 'v1';
@@ -81,7 +117,7 @@
       vault === 'v1' ?
         (hello ? 'Passwords are protected by your Windows account. Unlock with Windows Hello to protect them at rest.' :
           'Passwords are protected by your Windows account. Set up Windows Hello in Windows Settings to protect them at rest.') :
-        'Reveal, copy, edit, import and filling use Windows Hello.';
+        'Reveal, copy, edit, import, export and checking use Windows Hello.';
     byId('lockButton').textContent = unlocked ? 'Lock now' : 'Unlock with Windows Hello';
     byId('helloNote').hidden = vault === 'v1';
     byId('profileNote').hidden = vault === 'v1' && !hello;
@@ -139,18 +175,25 @@
 
   function renderSaved() {
     const query = byId('search').value.trim().toLocaleLowerCase();
-    const rows = data.rows.filter(({ origin, username }) =>
-      origin.toLocaleLowerCase().includes(query) || username.toLocaleLowerCase().includes(query));
+    const rows = data.rows.filter(({ origin, username, weak, reusedCount }) =>
+      (origin.toLocaleLowerCase().includes(query) || username.toLocaleLowerCase().includes(query)) &&
+      (auditFilter === 'all' || (auditFilter === 'weak' && weak) || (auditFilter === 'reused' && reusedCount > 1)));
     byId('savedRows').replaceChildren(...rows.map(savedRow));
     byId('empty').hidden = rows.length > 0;
-    byId('empty').textContent = query ? 'No saved passwords match your search.' : 'No saved passwords yet.';
+    byId('empty').textContent = query ? 'No saved passwords match your search.' :
+      auditFilter === 'weak' ? 'No weak passwords.' :
+      auditFilter === 'reused' ? 'No reused passwords.' : 'No saved passwords yet.';
   }
   function savedRow(row) {
-    const { id, origin, username, lastUsed } = row;
+    const { id, origin, username, lastUsed, weak, reusedCount } = row;
     const container = document.createElement('div');
     const line = text('div', '', 'password-row');
     const site = document.createElement('div');
     site.append(text('p', origin), text('p', lastUsed ? 'Used ' + date(lastUsed) : 'Never used', 'password-meta'));
+    const badges = text('div', '', 'password-badges');
+    if (weak) badges.append(text('span', 'Weak', 'password-badge password-badge-weak'));
+    if (reusedCount > 1) badges.append(text('span', 'Reused on ' + reusedCount + ' sites', 'password-badge password-badge-reused'));
+    if (badges.childNodes.length) site.append(badges);
     const secret = text('code', mask);
     const reveal = button('Reveal', async () => {
       if (secret.classList.contains('revealed')) {
@@ -196,7 +239,9 @@
     label.append(input);
     const save = text('button', 'Save', 'btn-accent');
     save.type = 'submit';
-    form.append(label, button('Cancel', () => {
+    form.append(label, button('Generate', async () => {
+      input.value = await generatePassword(generatorOptionsFromPanel());
+    }), button('Cancel', () => {
       form.reset();
       form.remove();
     }), save);
@@ -247,6 +292,75 @@
       summary.textContent = result.added + ' added · ' + result.updated + ' updated · ' + result.skipped + ' skipped';
       summary.hidden = false;
     }
+    await refresh();
+  }));
+  byId('auditButton').addEventListener('click', () => perform(async () => {
+    const report = await helloRequest('passwords.audit');
+    await refresh();
+    if (report) showStatus(report.weak + ' weak · ' + report.reused + ' reused');
+  }));
+  for (const chip of document.querySelectorAll('[data-audit-filter]')) {
+    chip.addEventListener('click', () => {
+      auditFilter = chip.dataset.auditFilter;
+      for (const other of document.querySelectorAll('[data-audit-filter]')) {
+        other.setAttribute('aria-pressed', String(other === chip));
+      }
+      if (data) renderSaved();
+    });
+  }
+  function generatorOptionsFromPanel() {
+    return {
+      length: Number(byId('genLength').value),
+      lower: byId('genLower').checked,
+      upper: byId('genUpper').checked,
+      digits: byId('genDigits').checked,
+      symbols: byId('genSymbols').checked,
+      avoidAmbiguous: byId('genAvoid').checked,
+    };
+  }
+  // The password is created in Rust and handed to this page (shown in the
+  // panel, or filled into an edit form); Rust zeroizes its own copy and
+  // never logs it. No Windows Hello unlock is needed.
+  async function generatePassword(options) {
+    const result = await request('passwords.generate', options);
+    return result.password;
+  }
+  byId('genLength').addEventListener('input', (event) => {
+    byId('genLengthValue').textContent = event.target.value;
+  });
+  byId('genButton').addEventListener('click', () => perform(async () => {
+    generatedPassword = await generatePassword(generatorOptionsFromPanel());
+    const output = byId('genOutput');
+    output.value = generatedPassword;
+    output.hidden = false;
+    byId('genCopyButton').disabled = false;
+    output.select();
+    showStatus('Generated password. It is not saved anywhere.');
+  }));
+  byId('genCopyButton').addEventListener('click', () => perform(async () => {
+    if (!generatedPassword) return;
+    // Back through Rust so the generator panel gets the same private
+    // clipboard formats and 30-second auto-clear as copying a saved
+    // password (the clear only fires while the clipboard is unchanged).
+    await request('passwords.copyGenerated', { password: generatedPassword });
+    showStatus('Copied. Clears in 30 seconds if the clipboard stays unchanged.');
+  }));
+  byId('exportButton').addEventListener('click', () => {
+    byId('exportConfirm').hidden = false;
+    byId('exportButton').hidden = true;
+  });
+  byId('exportCancel').addEventListener('click', () => {
+    byId('exportConfirm').hidden = true;
+    byId('exportButton').hidden = false;
+  });
+  byId('exportConfirmButton').addEventListener('click', () => perform(async () => {
+    const result = await helloRequest('passwords.export');
+    byId('exportConfirm').hidden = true;
+    byId('exportButton').hidden = false;
+    const summary = byId('exportResult');
+    summary.textContent = result?.cancelled ? 'Export cancelled. Nothing was written.' :
+      'Exported ' + result.count + ' passwords. Delete the plaintext file when you no longer need it.';
+    summary.hidden = false;
     await refresh();
   }));
   for (const link of document.querySelectorAll('nav a')) {

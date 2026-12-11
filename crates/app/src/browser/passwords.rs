@@ -770,7 +770,8 @@ impl Browser {
             nonce: nonce.to_owned(),
         };
         let payload = &request["payload"];
-        let id = || payload_id(payload).map_err(|error| -> Box<dyn std::error::Error> { error.into() });
+        let id =
+            || payload_id(payload).map_err(|error| -> Box<dyn std::error::Error> { error.into() });
         let route = route_password_request(request["type"].as_str().unwrap_or_default());
         let operation = match route {
             PasswordRoute::List => {
@@ -929,9 +930,7 @@ impl Browser {
         let stale = cache.as_ref().is_some_and(|report| {
             self.vault.status() != VaultStatus::V2Unlocked
                 || report.entries.len() != credentials.len()
-                || credentials
-                    .iter()
-                    .any(|row| report.flag(row.id).is_none())
+                || credentials.iter().any(|row| report.flag(row.id).is_none())
         });
         if stale {
             *cache = None;
@@ -980,22 +979,19 @@ impl Browser {
     /// the zeroizing CSV buffer, writes it, and zeroizes the buffer.
     fn execute_password_export(&mut self, window: &AppWindow) -> AppResult<Option<Value>> {
         let owner = window_hwnd(window.window()).ok_or("The Manul window is unavailable.")?;
-        let Some(path) = export::pick_save_path(owner)
-            .map_err(|_| "Couldn't open the save dialog.")?
+        let Some(path) =
+            export::pick_save_path(owner).map_err(|_| "Couldn't open the save dialog.")?
         else {
             return Ok(Some(json!({ "cancelled": true, "count": 0 })));
         };
         let rows = self.store.credentials()?;
         let mut writer = export::CsvWriter::new();
         for row in &rows {
-            let bytes = self.vault.open(
-                &row.origin,
-                &row.username,
-                &row.password,
-                row.vault_version,
-            )?;
-            let password = std::str::from_utf8(&bytes)
-                .map_err(|_| "A saved password could not be read.")?;
+            let bytes =
+                self.vault
+                    .open(&row.origin, &row.username, &row.password, row.vault_version)?;
+            let password =
+                std::str::from_utf8(&bytes).map_err(|_| "A saved password could not be read.")?;
             writer.push_row(
                 &export::site_name(&row.origin),
                 &row.origin,
@@ -1229,7 +1225,10 @@ mod tests {
         assert!(payload_id(&json!({})).is_err());
         assert!(payload_id(&json!({ "id": "42" })).is_err());
         assert!(export_allowed(false));
-        assert!(!export_allowed(true), "export is refused in private windows");
+        assert!(
+            !export_allowed(true),
+            "export is refused in private windows"
+        );
     }
 
     #[test]
@@ -1238,9 +1237,11 @@ mod tests {
         assert!(GeneratorOptions::from_json(&json!({ "length": 20 })).is_ok());
         assert!(GeneratorOptions::from_json(&json!({ "length": 7 })).is_err());
         assert!(GeneratorOptions::from_json(&json!({ "length": 65 })).is_err());
-        assert!(GeneratorOptions::from_json(&json!({
-            "lower": false, "upper": false, "digits": false, "symbols": false
-        }))
-        .is_err());
+        assert!(
+            GeneratorOptions::from_json(&json!({
+                "lower": false, "upper": false, "digits": false, "symbols": false
+            }))
+            .is_err()
+        );
     }
 }

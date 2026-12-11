@@ -88,7 +88,8 @@ pub(super) fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
 fn pool_size(password: &str) -> f64 {
     // Pool sizes for the classes actually present: lower 26, upper 26,
     // digits 10, ASCII symbols 32, anything else (non-ASCII) 100.
-    let (mut lower, mut upper, mut digits, mut symbols, mut other) = (false, false, false, false, false);
+    let (mut lower, mut upper, mut digits, mut symbols, mut other) =
+        (false, false, false, false, false);
     for ch in password.chars() {
         match ch {
             'a'..='z' => lower = true,
@@ -172,7 +173,10 @@ pub(super) fn is_weak(password: &str, username: &str, origin: &str) -> bool {
     {
         return true;
     }
-    if password.chars().all(|ch| ch == password.chars().next().unwrap()) {
+    if password
+        .chars()
+        .all(|ch| ch == password.chars().next().unwrap())
+    {
         return true;
     }
     if has_sequence_run(password) {
@@ -438,7 +442,12 @@ mod tests {
     use super::*;
 
     fn entry<'a>(id: i64, origin: &'a str, username: &'a str, password: &'a str) -> Entry<'a> {
-        Entry { id, origin, username, password }
+        Entry {
+            id,
+            origin,
+            username,
+            password,
+        }
     }
 
     fn hex(bytes: &[u8]) -> String {
@@ -497,7 +506,10 @@ mod tests {
         // Equal to the username (case-insensitive).
         assert!(is_weak("Marigold42", "marigold42", origin));
         // Equal to the site's host label, and to the full host.
-        assert!(is_weak("example9", "someone", origin) == false, "label with a digit is not equal");
+        assert!(
+            is_weak("example9", "someone", origin) == false,
+            "label with a digit is not equal"
+        );
         assert!(is_weak("ExampleX", "someone", "https://examplex.test"));
         assert!(is_weak("example.com", "someone", origin));
         // Strong: long, mixed classes, no runs, not common.
@@ -530,7 +542,10 @@ mod tests {
         assert_eq!(by_id[&1].reused_count, 2, "two distinct origins");
         assert_eq!(by_id[&2].reused_count, 2);
         assert_eq!(by_id[&3].reused_count, 2);
-        assert_eq!(by_id[&4].reused_count, 0, "same origin only is not cross-site reuse");
+        assert_eq!(
+            by_id[&4].reused_count, 0,
+            "same origin only is not cross-site reuse"
+        );
         assert_eq!(by_id[&5].reused_count, 0);
         assert_eq!(by_id[&6].reused_count, 0);
         assert_eq!(report.reused_count, 3);
