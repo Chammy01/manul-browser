@@ -166,6 +166,9 @@ export component AppWindow inherits Window {
     callback suggest-dismiss();
     // ---- M4 ---------------------------------------------------------- contract
     in property <bool> private-window;          // lavender private theme
+    // v0.2.0: tabs in a left sidebar (232px) instead of the top strip.
+    in property <bool> vertical-tabs;
+    out property <length> sidebar-width: root.vertical-tabs ? strip.sidebar-width : 0px;
     in property <string> container-name;        // active tab's container ("" = default)
     in property <color> container-color;
     in property <bool> internal-page;           // active tab is manul:// (hide Shields button)
@@ -184,9 +187,11 @@ export component AppWindow inherits Window {
     callback downloads-clicked();
 
     // ---- geometry read by Rust to place the web content view --------- contract
-    // Height of the chrome (tab strip + toolbar) in logical px.
+    // Height of the chrome above the web content in logical px.
     // M8: plus the 40px chrome strip while one is shown.
-    out property <length> chrome-height: strip.height + toolbar.height
+    // v0.2.0: with vertical tabs the strip is the left sidebar (no height),
+    // and Rust offsets the content view by `sidebar-width` instead.
+    out property <length> chrome-height: (root.vertical-tabs ? 0px : strip.height) + toolbar.height
         + (root.chrome-strip.kind != 0 ? 40px : 0px);
 
     // ---- M8 state pushed from Rust ----------------------------------- contract
@@ -224,7 +229,7 @@ export component AppWindow inherits Window {
     callback close-window();
     callback start-window-drag();            // pointer pressed on empty title-bar area
     // ---- M8 ----
-    callback tab-hover(int, length, bool);   // tab id, tab left x, entered (false = left)
+    callback tab-hover(int, length, length, bool);   // tab id, tab x, tab y, entered (false = left)
     callback tab-context(int, length, length); // tab id, pointer x, y (menu anchor)
     callback tab-geometry(int, length, length, bool);
     callback tab-dragged(int, length);
@@ -275,6 +280,13 @@ export component AppWindow inherits Window {
         address.select-all();
     }
 
+    // v0.2.0: Rust sets the address text to an inline completion and selects
+    // the completed suffix (UTF-8 byte offsets) so typing replaces it and
+    // Backspace/Delete removes it first.
+    public function set-address-selection(anchor: int, focus: int) {
+        address.set-selection-offsets(anchor, focus);
+    }
+
     default-font-family: Theme.font-ui;
     background: Theme.glass ? @linear-gradient(135deg, Theme.backdrop-1 0%, Theme.backdrop-0 45%, Theme.backdrop-2 75%, Theme.backdrop-3 100%) : Theme.bg-window;
     forward-focus: chrome;
@@ -291,7 +303,10 @@ export component AppWindow inherits Window {
 
     chrome := FocusScope {
         y: 0px;
-        height: root.chrome-height;
+        // Vertical tabs: the scope also covers the sidebar so its entries
+        // keep the chrome keyboard; Rust still places the web view below
+        // `chrome-height` and right of `sidebar-width`.
+        height: root.vertical-tabs ? root.height : root.chrome-height;
 
         capture-key-pressed(event) => {
             if (event.text == Key.Escape && root.chrome-strip.kind == 1) {
@@ -422,6 +437,9 @@ export component AppWindow inherits Window {
             ease(progress) => { return root.tab-ease(progress); }
             maximized: root.is-maximized;
             private-window: root.private-window;
+            vertical: root.vertical-tabs;
+            host-width: root.width;
+            host-height: root.height;
             new-tab => { root.new-tab(); }
             new-tab-menu(x) => { root.new-tab-menu(x); }
             select-tab(id) => { root.select-tab(id); }
@@ -434,7 +452,7 @@ export component AppWindow inherits Window {
             close => { root.close-window(); }
             drag => { root.start-window-drag(); }
             activate-chrome => { chrome.focus(); }
-            tab-hover(id, x, entered) => { root.tab-hover(id, x, entered); }
+            tab-hover(id, x, y, entered) => { root.tab-hover(id, x, y, entered); }
             tab-context(id, x, y) => { root.tab-context(id, x, y); }
             tab-dragged(id, center) => { root.tab-dragged(id, center); }
             tab-drag-limit(id, offset) => { return root.tab-drag-limit(id, offset); }
@@ -443,7 +461,9 @@ export component AppWindow inherits Window {
         }
 
         toolbar := Rectangle {
-            y: strip.height;
+            x: root.vertical-tabs ? root.sidebar-width : 0px;
+            y: root.vertical-tabs ? 0px : strip.height;
+            width: root.vertical-tabs ? root.width - root.sidebar-width : parent.width;
             height: 48px;
             background: Theme.bg-toolbar;
 
@@ -823,9 +843,10 @@ export component AppWindow inherits Window {
         }
 
         Rectangle {
+            x: root.vertical-tabs ? root.sidebar-width : 0px;
             y: toolbar.y + toolbar.height;
             height: 40px;
-            width: parent.width;
+            width: root.vertical-tabs ? parent.width - root.sidebar-width : parent.width;
             visible: root.chrome-strip.kind != 0;
             background: root.chrome-strip.kind == 2 ? Theme.strip-warn : root.chrome-strip.kind == 3 ? Theme.strip-info
                 : root.chrome-strip.kind == 4 ? Theme.strip-danger : Theme.bg-toolbar;
@@ -980,9 +1001,10 @@ export component AppWindow inherits Window {
     }
 
     if root.recovery.kind != 0: Rectangle {
+        x: root.sidebar-width;
         y: root.chrome-height;
         height: root.height - self.y;
-        width: root.width;
+        width: root.width - root.sidebar-width;
         background: Theme.bg-window;
         VerticalLayout {
             width: min(440px, parent.width - 48px);
@@ -1030,7 +1052,7 @@ export component AppWindow inherits Window {
     }
 
     Rectangle {
-        x: (parent.width - self.width) / 2;
+        x: (parent.width - self.width) / 2 + root.sidebar-width / 2;
         y: root.chrome-height - self.height - 8px;
         height: 28px;
         width: toast-label.preferred-width + 24px;

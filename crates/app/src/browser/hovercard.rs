@@ -20,8 +20,9 @@ pub(super) struct HoverCardState {
 }
 
 pub(super) enum HoverAction {
-    Hover(i32, f32, bool),
-    Open(i32, f32, u64),
+    /// Tab id, tab x, tab y, entered.
+    Hover(i32, f32, f32, bool),
+    Open(i32, f32, f32, u64),
     Close(u64),
     Pointer(bool),
     Sleep,
@@ -33,8 +34,8 @@ pub(super) enum HoverAction {
 impl Browser {
     pub(super) fn connect_hovercard(&self, window: &AppWindow) {
         let dispatcher = self.dispatch.clone();
-        window.on_tab_hover(move |id, x, entered| {
-            dispatcher.send(Action::HoverCard(HoverAction::Hover(id, x, entered)));
+        window.on_tab_hover(move |id, x, y, entered| {
+            dispatcher.send(Action::HoverCard(HoverAction::Hover(id, x, y, entered)));
         });
     }
 
@@ -51,7 +52,7 @@ impl Browser {
 
     pub(super) fn hover_action(&mut self, window: &AppWindow, action: HoverAction) -> AppResult {
         match action {
-            HoverAction::Hover(id, x, true) => {
+            HoverAction::Hover(id, x, y, true) => {
                 if self.hovercard.target == Some(id) && self.hovercard.visible {
                     self.hovercard.epoch = self.hovercard.epoch.wrapping_add(1);
                     return Ok(());
@@ -60,21 +61,21 @@ impl Browser {
                 self.hovercard.epoch = self.hovercard.epoch.wrapping_add(1);
                 let epoch = self.hovercard.epoch;
                 if self.hovercard.visible {
-                    self.show_hovercard(window, id, x)?;
+                    self.show_hovercard(window, id, x, y)?;
                 } else {
                     let dispatch = Rc::downgrade(&self.dispatch);
                     Timer::single_shot(Duration::from_millis(500), move || {
                         if let Some(dispatch) = dispatch.upgrade() {
-                            dispatch.send(Action::HoverCard(HoverAction::Open(id, x, epoch)));
+                            dispatch.send(Action::HoverCard(HoverAction::Open(id, x, y, epoch)));
                         }
                     });
                 }
             }
-            HoverAction::Hover(id, _, false) if self.hovercard.target == Some(id) => {
+            HoverAction::Hover(id, _, _, false) if self.hovercard.target == Some(id) => {
                 self.close_hovercard_later()
             }
-            HoverAction::Open(id, x, epoch) if epoch == self.hovercard.epoch => {
-                self.show_hovercard(window, id, x)?
+            HoverAction::Open(id, x, y, epoch) if epoch == self.hovercard.epoch => {
+                self.show_hovercard(window, id, x, y)?
             }
             HoverAction::Close(epoch) if epoch == self.hovercard.epoch => self.hide_hovercard()?,
             HoverAction::Pointer(true) => {
@@ -114,17 +115,18 @@ impl Browser {
         Ok(())
     }
 
-    fn show_hovercard(&mut self, window: &AppWindow, id: i32, x: f32) -> AppResult {
+    fn show_hovercard(&mut self, window: &AppWindow, id: i32, x: f32, y: f32) -> AppResult {
         let Some(tab) = self.tabs.tabs.iter().find(|tab| tab.id == id) else {
             return self.hide_hovercard();
         };
-        let Some((origin, scale, width)) = window
+        let Some((origin, scale, width, height)) = window
             .window()
             .with_winit_window(|native| {
                 Some((
                     native.inner_position().ok()?,
                     native.scale_factor(),
                     native.inner_size().width,
+                    native.inner_size().height,
                 ))
             })
             .flatten()
@@ -203,9 +205,21 @@ impl Browser {
             popup.set_memory_note("".into());
         }
         let max_x = (f64::from(width) - 272.0 * scale).max(0.0);
+        // Horizontal: under the tab. Vertical: right of the sidebar, aligned
+        // with the tab row (clamped so the card stays on screen).
+        let (card_x, card_y) = if self.settings.borrow().vertical_tabs {
+            let sidebar = f64::from(window.get_sidebar_width());
+            let max_y = (f64::from(height) - 180.0 * scale).max(0.0);
+            (
+                ((sidebar + 8.0) * scale).clamp(0.0, max_x),
+                (f64::from(y) * scale).clamp(0.0, max_y),
+            )
+        } else {
+            ((f64::from(x) * scale).clamp(0.0, max_x), 46.0 * scale)
+        };
         popup.window().set_position(PhysicalPosition::new(
-            origin.x + (f64::from(x) * scale).clamp(0.0, max_x).round() as i32,
-            origin.y + (46.0 * scale).round() as i32,
+            origin.x + card_x.round() as i32,
+            origin.y + card_y.round() as i32,
         ));
         popup.show()?;
         if let (Some(owner), Some(card)) =

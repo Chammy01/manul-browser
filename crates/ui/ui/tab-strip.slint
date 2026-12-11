@@ -28,6 +28,10 @@ export struct StripItem {
 component StripCell inherits Rectangle {
     in property <StripItem> item;
     in property <bool> private-window;
+    // v0.2.0: in the vertical sidebar the cell's axis is Y (full-width rows,
+    // vertical drag/hover/geometry); every other rule is unchanged.
+    in property <bool> vertical;
+    in property <length> cell-width: 0px;
     private property <color> accent: root.private-window ? Theme.accent-private : root.item.accent;
     callback activated;
     callback closed;
@@ -54,29 +58,35 @@ component StripCell inherits Rectangle {
     private property <length> natural-min: root.item.pinned ? 40px : root.item.chip ? min(111px, chip-label.preferred-width) + 29px : root.item.audio == 0 ? 72px : 94px;
     private property <length> natural-width: root.closing ? root.closing-width : root.item.chip || root.item.pinned ? root.natural-min : 240px;
 
-    function report-geometry() { root.geometry(root.absolute-position.x, root.width); }
+    function report-geometry() {
+        root.geometry(root.vertical ? root.absolute-position.y : root.absolute-position.x,
+            root.vertical ? root.height : root.width);
+    }
     init => { root.report-geometry(); }
     changed absolute-position => { root.report-geometry(); }
     changed width => { root.report-geometry(); }
 
-    height: 34px;
-    min-width: (root.closing ? root.closing-width : root.natural-min) * root.width-scale;
-    preferred-width: root.natural-width * root.width-scale;
-    max-width: self.preferred-width;
-    horizontal-stretch: root.item.chip || root.item.pinned || root.closing ? 0 : root.width-scale;
+    // The open/close width animation scales the sidebar row's height instead.
+    height: root.vertical ? 34px * root.width-scale : 34px;
+    min-width: root.vertical ? 0px : (root.closing ? root.closing-width : root.natural-min) * root.width-scale;
+    preferred-width: root.vertical ? root.cell-width : root.natural-width * root.width-scale;
+    max-width: root.vertical ? root.cell-width : self.preferred-width;
+    horizontal-stretch: root.vertical ? 0 : root.item.chip || root.item.pinned || root.closing ? 0 : root.width-scale;
+    private property <length> axis-shift: (root.dragging ? root.drag-offset : root.settling-offset)
+        + (root.preview-active && !Motion.reduced ? root.slide : root.preview-active ? root.slide-target : 0px);
 
     Rectangle {
         width: root.width;
         height: root.height;
-        x: root.dragging ? root.drag-offset : root.settling-offset
-            + (root.preview-active && !Motion.reduced ? root.slide : root.preview-active ? root.slide-target : 0px);
+        x: root.vertical ? 0px : root.axis-shift;
+        y: root.vertical ? root.axis-shift : 0px;
         clip: root.width-scale < 1;
 
         if root.pin-divider: Rectangle {
-            x: -3px;
-            y: 8px;
-            width: 1px;
-            height: 18px;
+            x: root.vertical ? 8px : -3px;
+            y: root.vertical ? -2px : 8px;
+            width: root.vertical ? root.width - 16px : 1px;
+            height: root.vertical ? 1px : 18px;
             background: Theme.border-mid;
         }
 
@@ -163,7 +173,7 @@ component StripCell inherits Rectangle {
                 padding-right: root.item.pinned ? 12px : 10px;
                 spacing: root.item.has-container ? 7px : 8px;
 
-                if root.item.has-container && !root.item.pinned: Rectangle {
+                if root.item.has-container && (!root.item.pinned || root.vertical): Rectangle {
                     width: 6px;
                     height: 6px;
                     y: (parent.height - self.height) / 2;
@@ -236,7 +246,7 @@ component StripCell inherits Rectangle {
                     }
                 }
 
-                if !root.item.pinned: Text {
+                if !root.item.pinned || root.vertical: Text {
                     min-width: 0px;
                     horizontal-stretch: 1;
                     text: root.item.label;
@@ -248,8 +258,8 @@ component StripCell inherits Rectangle {
                     overflow: elide;
                 }
 
-                if !root.item.pinned: Rectangle { width: root.item.audio != 0 ? 22px : 0px; }
-                if !root.item.pinned: Rectangle { width: close-button.visible ? 18px : 0px; }
+                if !root.item.pinned || root.vertical: Rectangle { width: root.item.audio != 0 ? 22px : 0px; }
+                if !root.item.pinned || root.vertical: Rectangle { width: close-button.visible ? 18px : 0px; }
             }
 
             tab-pointer := TouchArea {
@@ -271,30 +281,35 @@ component StripCell inherits Rectangle {
                         root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                     }
                     if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.dragging) {
-                        let center = root.absolute-position.x + root.drag-offset + root.width / 2;
+                        let center = root.vertical
+                            ? self.absolute-position.y + root.drag-offset + root.height / 2
+                            : self.absolute-position.x + root.drag-offset + root.width / 2;
                         root.dragged(center);
                     }
                     if (event.kind == PointerEventKind.cancel && root.dragging) { root.drag-cancelled(); }
                 }
                 moved => {
                     if (self.pressed) {
-                        let dx = self.mouse-x + root.drag-offset - self.down-x;
-                        if (root.dragging || abs(dx) >= 5px || abs(self.mouse-y - self.down-y) >= 5px) {
+                        let main = root.vertical ? self.mouse-y - self.down-y : self.mouse-x - self.down-x;
+                        let cross = root.vertical ? self.mouse-x - self.down-x : self.mouse-y - self.down-y;
+                        if (root.dragging || abs(main) >= 5px || abs(cross) >= 5px) {
                             self.suppress-click = true;
-                            root.drag-offset = root.drag-limit(dx);
+                            root.drag-offset = root.drag-limit(
+                                root.vertical ? self.mouse-y + root.drag-offset - self.down-y : self.mouse-x + root.drag-offset - self.down-x);
                         }
                     }
                 }
             }
 
             if root.item.audio != 0 && !root.closing: IconButton {
-                x: root.item.pinned ? 22px : parent.width - self.width - (close-button.visible ? 31px : 8px);
-                y: root.item.pinned ? 18px : 7px;
-                width: root.item.pinned ? 15px : 20px;
+                property <bool> compact: root.item.pinned && !root.vertical;
+                x: self.compact ? 22px : parent.width - self.width - (close-button.visible ? 31px : 8px);
+                y: self.compact ? 18px : 7px;
+                width: self.compact ? 15px : 20px;
                 height: self.width;
-                icon-size: root.item.pinned ? 12px : 14px;
-                border-radius: root.item.pinned ? 7px : 6px;
-                background: root.item.pinned ? Theme.pinned-bg : transparent;
+                icon-size: self.compact ? 12px : 14px;
+                border-radius: self.compact ? 7px : 6px;
+                background: self.compact ? Theme.pinned-bg : transparent;
                 glyph: root.item.audio == 2 ? "M3 9H7L12 4V20L7 15H3ZM16 9L21 15M21 9L16 15"
                     : "M3 9H7L12 4V20L7 15H3ZM16 8Q20 12 16 16M19 5Q25 12 19 19";
                 label: root.item.audio == 2 ? "Unmute tab" : "Mute tab";
@@ -334,6 +349,11 @@ export component TabStrip inherits Rectangle {
     in property <[StripItem]> items;
     in property <bool> maximized;
     in property <bool> private-window;
+    // v0.2.0: left sidebar instead of the top strip.
+    in property <bool> vertical;
+    in property <length> sidebar-width: 232px;
+    in property <length> host-width: 0px;
+    in property <length> host-height: 0px;
     callback new-tab;
     callback new-tab-menu(length);
     callback select-tab(int);
@@ -346,7 +366,7 @@ export component TabStrip inherits Rectangle {
     callback close;
     callback drag;
     callback activate-chrome;
-    callback tab-hover(int, length, bool);
+    callback tab-hover(int, length, length, bool);
     callback tab-context(int, length, length);
     callback tab-dragged(int, length);
     callback tab-drag-limit(int, length) -> length;
@@ -384,7 +404,8 @@ export component TabStrip inherits Rectangle {
         root.shift = 0px;
     }
 
-    height: 42px;
+    width: root.vertical ? root.sidebar-width : root.host-width;
+    height: root.vertical ? root.host-height : 42px;
     background: Theme.caption;
 
     TouchArea {
@@ -412,6 +433,14 @@ export component TabStrip inherits Rectangle {
         }
 
         scroll-event(event) => {
+            if (root.vertical) {
+                if (self.mouse-x >= vtabs.x && self.mouse-x < vtabs.x + vtabs.width
+                    && vtabs.content-height > vtabs.height && event.delta-y != 0px) {
+                    vtabs.content-y = clamp(vtabs.content-y + event.delta-y, vtabs.height - vtabs.content-height, 0px);
+                    return accept;
+                }
+                return reject;
+            }
             if (self.mouse-x >= tabs.x && self.mouse-x < tabs.x + tabs.width
                 && tabs.content-width > tabs.width && event.delta-y != 0px) {
                 tabs.content-x = clamp(tabs.content-x + event.delta-y, tabs.width - tabs.content-width, 0px);
@@ -440,7 +469,7 @@ export component TabStrip inherits Rectangle {
         }
     }
 
-    if root.private-window: Rectangle {
+    if root.private-window && !root.vertical: Rectangle {
         x: 53px;
         y: 9px;
         width: 76px;
@@ -468,7 +497,36 @@ export component TabStrip inherits Rectangle {
         }
     }
 
+    if root.private-window && root.vertical: Rectangle {
+        x: 12px;
+        y: 46px;
+        width: 76px;
+        height: 24px;
+        border-radius: 6px * Theme.round;
+        border-width: 1px;
+        border-color: Theme.accent-private.with-alpha(0.341);
+        background: Theme.bevel || Theme.pixel ? Theme.accent-private : Theme.accent-private.with-alpha(0.141);
+        Icon {
+            x: 9px;
+            y: 5.5px;
+            icon-size: 13px;
+            commands: Glyph.mask;
+            ink: Theme.bevel || Theme.pixel ? Theme.caption-ink : Theme.accent-private;
+        }
+        Text {
+            x: 27px;
+            height: parent.height;
+            text: "Private";
+            color: Theme.bevel || Theme.pixel ? Theme.caption-ink : Theme.accent-private;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.15px;
+            vertical-alignment: center;
+        }
+    }
+
     tabs := Flickable {
+        visible: !root.vertical;
         x: root.private-window ? 135px : 53px;
         y: 7px;
         width: root.width - self.x - controls.width - 14px;
@@ -499,7 +557,7 @@ export component TabStrip inherits Rectangle {
                     ? (root.release-x - self.absolute-position.x)
                         * (1 - root.ease((animation-tick() - root.settle-start) / Motion.settle))
                     : 0px;
-                hovered(entered) => { root.tab-hover(item.id, self.absolute-position.x, entered); }
+                hovered(entered) => { root.tab-hover(item.id, self.absolute-position.x, self.absolute-position.y, entered); }
                 context(x, y) => { root.tab-context(item.id, x, y); }
                 dragged(center) => { root.tab-dragged(item.id, center); }
                 drag-limit(offset) => {
@@ -508,7 +566,7 @@ export component TabStrip inherits Rectangle {
                     return root.tab-drag-limit(item.id, offset);
                 }
                 drag-cancelled => { root.finish-drag(item.id, self.absolute-position.x); }
-                geometry(left, w) => { if (!self.closing) { root.tab-geometry(item.id, left, w, item.chip); } }
+                geometry(left, w) => { if (!self.closing && !root.vertical) { root.tab-geometry(item.id, left, w, item.chip); } }
                 toggle-mute => { root.toggle-mute(item.id); }
                 private-window: root.private-window;
                 activated => {
@@ -565,10 +623,107 @@ export component TabStrip inherits Rectangle {
         }
     }
 
+    vtabs := Flickable {
+        visible: root.vertical;
+        x: 8px;
+        y: root.private-window ? 76px : 48px;
+        width: root.width - 16px;
+        height: root.height - self.y;
+        content-width: self.width;
+        content-height: max(self.height, cells-v.min-height);
+        mouse-drag-pan-enabled: false;
+
+        cells-v := VerticalLayout {
+            width: vtabs.width;
+            spacing: 4px;
+            alignment: start;
+
+            for item[index] in root.displayed-items: StripCell {
+                item: item;
+                vertical: true;
+                cell-width: vtabs.width;
+                pin-divider: index > 0 && !item.pinned && root.displayed-items[index - 1].pinned;
+                closing-width: root.closing-tabs.length > 0 && !item.chip ? root.closing-width(item.id) : 0px;
+                closing: self.closing-width > 0px;
+                width-scale: !Motion.reduced && root.width-motion && !item.chip ? root.width-scale(item.id, animation-tick()) : 1;
+                z: self.dragging || self.settling-offset != 0px ? 1 : 0;
+                dragging: root.drag-id == item.id && !item.chip;
+                preview-active: root.drag-id >= 0;
+                slide-target: self.preview-active && !self.dragging && self.absolute-position.y >= root.shift-start
+                    && self.absolute-position.y < root.shift-end ? root.shift : 0px;
+                settling-offset: !Motion.reduced && !item.chip && root.settle-id == item.id
+                    && animation-tick() - root.settle-start < Motion.settle
+                    ? (root.release-x - self.absolute-position.y)
+                        * (1 - root.ease((animation-tick() - root.settle-start) / Motion.settle))
+                    : 0px;
+                hovered(entered) => { root.tab-hover(item.id, self.absolute-position.x, self.absolute-position.y, entered); }
+                context(x, y) => { root.tab-context(item.id, x, y); }
+                dragged(center) => { root.tab-dragged(item.id, center); }
+                drag-limit(offset) => {
+                    root.settle-id = -1;
+                    root.drag-id = item.id;
+                    return root.tab-drag-limit(item.id, offset);
+                }
+                drag-cancelled => { root.finish-drag(item.id, self.absolute-position.y); }
+                geometry(top, h) => { if (!self.closing && root.vertical) { root.tab-geometry(item.id, top, h, item.chip); } }
+                toggle-mute => { root.toggle-mute(item.id); }
+                private-window: root.private-window;
+                activated => {
+                    root.activate-chrome();
+                    if (item.chip) { root.toggle-group(item.id); }
+                    else { root.select-tab(item.id); }
+                }
+                closed => { root.activate-chrome(); root.close-tab(item.id); }
+                new-group => { root.new-group(item.id); }
+                ungrouped => { root.ungroup(item.id); }
+            }
+
+            new-tab-buttons-v := Rectangle {
+                height: 34px;
+                if root.items.length > 0 && root.items[root.items.length - 1].pinned: Rectangle {
+                    x: 8px;
+                    y: -2px;
+                    width: parent.width - 16px;
+                    height: 1px;
+                    background: Theme.border-mid;
+                }
+                IconButton {
+                    x: 2px;
+                    y: 2px;
+                    width: 28px;
+                    height: 28px;
+                    icon-size: 14px;
+                    glyph: Glyph.plus;
+                    label: "New tab";
+                    ink: Theme.bevel ? Theme.ink-display : Theme.manul ? Theme.ink-icon : Theme.chrome-icon;
+                    raised: Theme.bevel;
+                    face-inset-x: 3px;
+                    face-inset-y: 3px;
+                    clicked => { root.activate-chrome(); root.new-tab(); }
+                    right-clicked => { root.new-tab-menu(new-tab-buttons-v.absolute-position.x + 2px); }
+                }
+                IconButton {
+                    x: 30px;
+                    y: 2px;
+                    width: 22px;
+                    height: 28px;
+                    icon-size: 12px;
+                    glyph: Glyph.chevron-down;
+                    label: "New tab options";
+                    ink: Theme.bevel ? Theme.ink-display : Theme.manul ? Theme.ink-icon : Theme.chrome-icon;
+                    raised: Theme.bevel;
+                    face-inset-x: 3px;
+                    face-inset-y: 3px;
+                    clicked => { root.new-tab-menu(new-tab-buttons-v.absolute-position.x + 2px); }
+                }
+            }
+        }
+    }
+
     controls := HorizontalLayout {
         x: root.width - self.width;
         width: 132px;
-        height: root.height;
+        height: root.vertical ? 42px : root.height;
         IconButton {
             width: 44px;
             height: 42px;
@@ -618,6 +773,7 @@ export component TabStrip inherits Rectangle {
     Rectangle {
         y: parent.height - 1px;
         height: 1px;
+        visible: !root.vertical;
         background: Theme.border-subtle;
     }
     if root.private-window: Rectangle {
