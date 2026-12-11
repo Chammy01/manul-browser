@@ -22,6 +22,11 @@ use super::{Action, AppResult, Browser, site::popup_geometry, unix_now, web_host
 /// History pages, then recent searches, then the typed row: at most this many.
 const HISTORY_ROWS: usize = 4;
 const SEARCH_ROWS: usize = 3;
+/// v0.2.0: open tabs, bookmarks and history share one ranked page list,
+/// capped like history was, so the popup's total size is unchanged.
+/// Fetches overshoot so dedupe and internal-URL filtering cannot starve it.
+const PAGE_ROWS: usize = HISTORY_ROWS;
+const FETCH_ROWS: usize = 8;
 /// Matches the exit transition in `address-suggest.slint` (`Motion.quick`).
 const CLOSE_DELAY: Duration = Duration::from_millis(120);
 /// How long a focus/activation loss must persist before it hides the popup.
@@ -38,6 +43,8 @@ pub(super) struct SuggestState {
     selected: Option<usize>,
     /// What the user typed, restored when the highlight leaves the list.
     typed: String,
+    /// v0.2.0: the inline completion currently shown after `typed`, if any.
+    inline_completion: Option<String>,
     closing: Timer,
     visibility: SuggestVisibility,
 }
@@ -151,6 +158,15 @@ enum Entry {
     Page {
         url: String,
     },
+    /// v0.2.0: a bookmark; opening it navigates like a history page.
+    Bookmark {
+        url: String,
+    },
+    /// v0.2.0: an open tab in this window; choosing it switches instead.
+    SwitchTab {
+        id: i32,
+        url: String,
+    },
     Search {
         id: i64,
         query: String,
@@ -163,13 +179,15 @@ impl Entry {
     /// Text the address field previews while the row is highlighted.
     fn preview(&self) -> String {
         match self {
-            Self::Page { url } => display_url(url),
+            Self::Page { url } | Self::Bookmark { url } | Self::SwitchTab { url, .. } => {
+                display_url(url)
+            }
             Self::Search { query, .. } | Self::Typed(query) => query.clone(),
         }
     }
 
     fn removable(&self) -> bool {
-        !matches!(self, Self::Typed(_))
+        matches!(self, Self::Page { .. } | Self::Search { .. })
     }
 }
 
@@ -218,6 +236,148 @@ fn split_match(title: &str, query: &str) -> (String, String) {
     } else {
         (String::new(), title.to_owned())
     }
+}
+
+/// Where a page candidate came from. The bonus breaks (and, at equal match
+/// score, decides) the order between sources; a tab also wins dedupe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SourceKind {
+    Tab,
+    Bookmark,
+    History,
+}
+
+impl SourceKind {
+    fn bonus(self) -> i64 {
+        match self {
+            Self::Tab => 25,
+            Self::Bookmark => 12,
+            Self::History => 0,
+        }
+    }
+}
+
+/// One ranked page candidate (tab, bookmark or history row).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Candidate {
+    source: SourceKind,
+    /// Open-tab id for `SourceKind::Tab`, else -1.
+    tab_id: i32,
+    title: String,
+    url: String,
+    /// Palette match score (0..=4) against the typed query.
+    score: u8,
+    /// Input order; each source is fed most-relevant first, so this is the
+    /// within-source recency/frecency tiebreak.
+    seq: usize,
+}
+
+impl Candidate {
+    fn total(&self) -> i64 {
+        i64::from(self.score) * 10 + self.source.bonus()
+    }
+}
+
+/// The URL with any scheme and a leading `www.` removed (case preserved):
+/// the form inline completion matches and fills against.
+fn strip_scheme_www(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    match rest.get(..4) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("www.") => &rest[4..],
+        _ => rest,
+    }
+    .to_owned()
+}
+
+/// Dedupe key: scheme/`www.`-stripped, fragment and trailing slashes
+/// dropped, lowercased — `https://www.Example.com/a/` and
+/// `http://example.com/a#top` are the same page here.
+fn normalize_url_key(url: &str) -> String {
+    let stripped = strip_scheme_www(url);
+    let no_fragment = stripped.split('#').next().unwrap_or(&stripped);
+    no_fragment.trim_end_matches('/').to_lowercase()
+}
+
+/// Orders candidates by match then source, dedupes by normalized URL
+/// (first = highest ranked wins), and caps the list. A private window
+/// keeps only its own tabs: bookmarks and history never leak into it.
+fn rank_candidates(candidates: Vec<Candidate>, private: bool, limit: usize) -> Vec<Candidate> {
+    let mut candidates: Vec<Candidate> = candidates
+        .into_iter()
+        .filter(|c| !private || c.source == SourceKind::Tab)
+        .collect();
+    candidates.sort_by(|a, b| b.total().cmp(&a.total()).then(a.seq.cmp(&b.seq)));
+    let mut seen = std::collections::HashSet::new();
+    candidates.retain(|c| seen.insert(normalize_url_key(&c.url)));
+    candidates.truncate(limit);
+    candidates
+}
+
+/// Whether this edit was a deletion: the text shrank, or it exactly removed
+/// a shown inline completion (the field falls back to what was typed).
+fn is_deleting(previous_typed: &str, raw: &str, had_completion: bool) -> bool {
+    (had_completion && raw == previous_typed)
+        || raw.chars().count() < previous_typed.chars().count()
+}
+
+/// A completion to show selected after the typed text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Completion {
+    /// Full field text: the typed text (case kept) plus the candidate's rest.
+    text: String,
+    /// UTF-8 byte offset where the selected completion starts.
+    select_from: usize,
+}
+
+/// Inline autocomplete: `typed` is a prefix of a ranked candidate's stripped
+/// host/URL. Never while deleting, for empty/whitespace input, or for input
+/// that reads as prose rather than an address prefix.
+fn inline_completion(typed: &str, ranked_urls: &[String], deleting: bool) -> Option<Completion> {
+    if deleting || typed.is_empty() || looks_like_search(typed) {
+        return None;
+    }
+    let typed_lower = typed.to_lowercase();
+    for url in ranked_urls {
+        let stripped = strip_scheme_www(url);
+        let stripped = stripped.split('#').next().unwrap_or(&stripped);
+        if stripped.len() > typed.len() && stripped.to_lowercase().starts_with(&typed_lower) {
+            let suffix: String = stripped.chars().skip(typed.chars().count()).collect();
+            return Some(Completion {
+                text: format!("{typed}{suffix}"),
+                select_from: typed.len(),
+            });
+        }
+    }
+    None
+}
+
+/// A search, as opposed to an address prefix: whitespace/control text, or
+/// prose punctuation outside the URL-safe set. A single host-safe token is
+/// eligible even though Enter would search for it — completing it to a
+/// known site is the point.
+fn looks_like_search(typed: &str) -> bool {
+    typed.chars().any(|c| {
+        c.is_whitespace()
+            || c.is_control()
+            || !(c.is_alphanumeric()
+                || matches!(
+                    c,
+                    '.' | '-'
+                        | '/'
+                        | ':'
+                        | '?'
+                        | '#'
+                        | '@'
+                        | '%'
+                        | '~'
+                        | '&'
+                        | '='
+                        | '+'
+                        | '_'
+                        | '['
+                        | ']'
+                ))
+    })
 }
 
 /// Makes the popup owned by the main window and no-activate, so showing it
@@ -346,6 +506,7 @@ impl Browser {
                 self.update_suggest(window, &text)?;
             }
             SuggestAction::Dismiss => {
+                self.suggest.inline_completion = None;
                 self.apply_suggest_visibility(window, SuggestVisibilityEvent::Dismiss);
             }
             SuggestAction::Reposition => {
@@ -390,11 +551,15 @@ impl Browser {
                 else {
                     return Ok(());
                 };
+                self.suggest.inline_completion = None;
                 self.apply_suggest_visibility(window, SuggestVisibilityEvent::Dismiss);
                 // Back to the page: the same hand-off Enter in the field does.
                 super::focus_chrome(window.window());
                 match entry {
-                    Entry::Page { url } => self.dispatch.send(Action::OpenUrl(url)),
+                    Entry::Page { url } | Entry::Bookmark { url } => {
+                        self.dispatch.send(Action::OpenUrl(url))
+                    }
+                    Entry::SwitchTab { id, .. } => self.dispatch.send(Action::Select(id)),
                     Entry::Search { query, .. } | Entry::Typed(query) => {
                         self.dispatch.send(Action::Navigate(query))
                     }
@@ -423,6 +588,8 @@ impl Browser {
 
     fn select_suggestion(&mut self, window: &AppWindow, selected: Option<usize>) {
         self.suggest.selected = selected;
+        // The preview replaces any inline completion in the field.
+        self.suggest.inline_completion = None;
         if let Some(popup) = &self.suggest.popup {
             popup.set_selected(selected.map_or(-1, |index| index as i32));
         }
@@ -439,6 +606,14 @@ impl Browser {
     fn update_suggest(&mut self, window: &AppWindow, raw: &str) -> AppResult {
         let input = raw.trim();
         // A fresh focus selects the page's own address: treat that as empty.
+        // Deletion is judged against the previous user text before it is
+        // replaced; a shown completion removed by Backspace/Delete counts.
+        let deleting = is_deleting(
+            &self.suggest.typed,
+            raw,
+            self.suggest.inline_completion.is_some(),
+        );
+        self.suggest.inline_completion = None;
         self.suggest.typed = raw.to_owned();
         let now = unix_now();
         let mut entries = Vec::new();
@@ -454,43 +629,155 @@ impl Browser {
         };
 
         let query = input.to_lowercase();
-        let history = if input.is_empty() {
-            self.store.suggest_history("", now, HISTORY_ROWS + 1)?
+        // Unified page candidates: this window's open tabs, bookmarks, then
+        // history. Private windows offer only their own tabs — never
+        // bookmarks or history. Each source is fed best-first (`seq`).
+        let mut candidates: Vec<Candidate> = Vec::new();
+        if input.is_empty() {
+            if !private {
+                for page in self
+                    .store
+                    .suggest_history("", now, HISTORY_ROWS + 1)?
+                    .into_iter()
+                    .filter(|page| !manul_engine::is_internal_url(&page.url))
+                    .take(HISTORY_ROWS)
+                {
+                    let seq = candidates.len();
+                    candidates.push(Candidate {
+                        source: SourceKind::History,
+                        tab_id: -1,
+                        title: page.title,
+                        url: page.url,
+                        score: 0,
+                        seq,
+                    });
+                }
+            }
         } else {
-            self.store.suggest_history(input, now, HISTORY_ROWS)?
-        };
-        for page in history
-            .into_iter()
-            .filter(|page| !manul_engine::is_internal_url(&page.url))
-            .take(HISTORY_ROWS)
-        {
-            let host = web_host(&page.url)
-                .map_or_else(|| display_url(&page.url), |host| host.into_owned());
-            let title = if page.title.trim().is_empty() {
+            let active_id = self.tabs.active().id;
+            let mut tabs: Vec<_> = self
+                .tabs
+                .tabs
+                .iter()
+                .filter(|tab| {
+                    tab.id != active_id
+                        && !tab.record.url.is_empty()
+                        && !manul_engine::is_internal_url(&tab.record.url)
+                })
+                .collect();
+            tabs.sort_by_key(|tab| std::cmp::Reverse(tab.last_active));
+            for tab in tabs {
+                if let Some(score) = super::palette::match_score(
+                    &tab.record.title,
+                    &display_url(&tab.record.url),
+                    &query,
+                ) {
+                    let seq = candidates.len();
+                    candidates.push(Candidate {
+                        source: SourceKind::Tab,
+                        tab_id: tab.id,
+                        title: tab.record.title.clone(),
+                        url: tab.record.url.clone(),
+                        score,
+                        seq,
+                    });
+                }
+            }
+            if !private {
+                for bookmark in self.store.search_bookmarks(input, FETCH_ROWS)? {
+                    if manul_engine::is_internal_url(&bookmark.url) {
+                        continue;
+                    }
+                    let score = super::palette::match_score(
+                        &bookmark.title,
+                        &display_url(&bookmark.url),
+                        &query,
+                    )
+                    .unwrap_or(1);
+                    let seq = candidates.len();
+                    candidates.push(Candidate {
+                        source: SourceKind::Bookmark,
+                        tab_id: -1,
+                        title: bookmark.title,
+                        url: bookmark.url,
+                        score,
+                        seq,
+                    });
+                }
+                for page in self.store.suggest_history(input, now, FETCH_ROWS)? {
+                    if manul_engine::is_internal_url(&page.url) {
+                        continue;
+                    }
+                    let score =
+                        super::palette::match_score(&page.title, &display_url(&page.url), &query)
+                            .unwrap_or(1);
+                    let seq = candidates.len();
+                    candidates.push(Candidate {
+                        source: SourceKind::History,
+                        tab_id: -1,
+                        title: page.title,
+                        url: page.url,
+                        score,
+                        seq,
+                    });
+                }
+            }
+        }
+        let ranked = rank_candidates(candidates, private, PAGE_ROWS);
+        for candidate in &ranked {
+            let host = web_host(&candidate.url)
+                .map_or_else(|| display_url(&candidate.url), |host| host.into_owned());
+            let title = if candidate.title.trim().is_empty() {
                 host.clone()
             } else {
-                page.title.clone()
+                candidate.title.clone()
             };
             let (lead, rest) = split_match(&title, &query);
-            let favicon = self.palette_favicon(&page.url);
+            let favicon = self.palette_favicon(&candidate.url);
+            let (entry, badge) = match candidate.source {
+                SourceKind::Tab => (
+                    Entry::SwitchTab {
+                        id: candidate.tab_id,
+                        url: candidate.url.clone(),
+                    },
+                    "Switch to tab",
+                ),
+                SourceKind::Bookmark => (
+                    Entry::Bookmark {
+                        url: candidate.url.clone(),
+                    },
+                    "Bookmark",
+                ),
+                SourceKind::History => (
+                    Entry::Page {
+                        url: candidate.url.clone(),
+                    },
+                    "",
+                ),
+            };
             let row = SuggestRow {
                 lead: lead.into(),
                 rest: rest.into(),
                 host: host.into(),
                 kind: 0,
+                badge: badge.into(),
                 initial: initial(&title).into(),
                 has_favicon: favicon.is_some(),
                 favicon: favicon.unwrap_or_default(),
                 removable: false,
                 divider: false,
             };
-            push(&mut rows, &mut entries, Entry::Page { url: page.url }, row);
+            push(&mut rows, &mut entries, entry, row);
         }
 
         let first_search = rows.len();
-        for search in self
-            .store
-            .recent_searches(input, SEARCH_ROWS + 1)?
+        // Recent searches are normal-window data: never in a private window.
+        let searches = if private {
+            Vec::new()
+        } else {
+            self.store.recent_searches(input, SEARCH_ROWS + 1)?
+        };
+        for search in searches
             .into_iter()
             .filter(|search| !search.query.eq_ignore_ascii_case(input))
             .take(SEARCH_ROWS)
@@ -541,7 +828,20 @@ impl Browser {
         self.suggest.entries = entries;
         self.suggest.selected = None;
         window.set_suggest_has_selection(false);
-        self.show_suggest(window, rows)
+        self.show_suggest(window, rows)?;
+        // Inline completion: fill the rest of the top-ranked prefix match
+        // as selected text. Enter accepts it (it is the field text); typing
+        // replaces it and Backspace/Delete removes it first.
+        if !deleting {
+            let urls: Vec<String> = ranked.iter().map(|c| c.url.clone()).collect();
+            if let Some(completion) = inline_completion(input, &urls, deleting) {
+                let len = completion.text.len();
+                self.suggest.inline_completion = Some(completion.text.clone());
+                window.set_address_text(completion.text.into());
+                window.invoke_set_address_selection(completion.select_from as i32, len as i32);
+            }
+        }
+        Ok(())
     }
 
     /// Shows the popup window and undoes the activation theft that showing
@@ -648,6 +948,7 @@ impl Browser {
     /// on screen forever.
     pub(super) fn hide_suggest(&mut self, window: &AppWindow) {
         suggest_debug_log("hide_suggest");
+        self.suggest.inline_completion = None;
         self.suggest.open = false;
         self.suggest.selected = None;
         window.set_suggest_open(false);
@@ -917,5 +1218,191 @@ mod tests {
             display_url("https://example.com/a")
         );
         assert_eq!(Entry::Typed("hello".into()).preview(), "hello");
+        assert_eq!(
+            Entry::SwitchTab {
+                id: 3,
+                url: "https://example.com/a".into()
+            }
+            .preview(),
+            display_url("https://example.com/a")
+        );
+        assert!(
+            !Entry::Bookmark {
+                url: "https://example.com".into()
+            }
+            .removable()
+        );
+        assert!(
+            !Entry::SwitchTab {
+                id: 1,
+                url: "https://example.com".into()
+            }
+            .removable()
+        );
+    }
+
+    fn candidate(source: SourceKind, url: &str, score: u8, seq: usize) -> Candidate {
+        Candidate {
+            source,
+            tab_id: if source == SourceKind::Tab { 7 } else { -1 },
+            title: format!("T{seq}"),
+            url: url.into(),
+            score,
+            seq,
+        }
+    }
+
+    #[test]
+    fn scheme_and_www_are_stripped_for_matching_and_keys() {
+        assert_eq!(
+            strip_scheme_www("https://www.example.com/a"),
+            "example.com/a"
+        );
+        assert_eq!(strip_scheme_www("http://Example.com"), "Example.com");
+        assert_eq!(strip_scheme_www("WWW.example.com"), "example.com");
+        assert_eq!(strip_scheme_www("example.com"), "example.com");
+        assert_eq!(
+            normalize_url_key("https://www.Example.com/Path/"),
+            "example.com/path"
+        );
+        assert_eq!(
+            normalize_url_key("http://example.com/path#top"),
+            "example.com/path"
+        );
+        assert_eq!(
+            normalize_url_key("https://www.example.com/a/"),
+            normalize_url_key("http://example.com/a")
+        );
+    }
+
+    #[test]
+    fn bookmarks_rank_above_history_at_equal_match_and_tabs_above_both() {
+        let ranked = rank_candidates(
+            vec![
+                candidate(SourceKind::History, "https://h.test/", 2, 0),
+                candidate(SourceKind::Bookmark, "https://b.test/", 2, 1),
+                candidate(SourceKind::Tab, "https://t.test/", 2, 2),
+            ],
+            false,
+            PAGE_ROWS,
+        );
+        assert_eq!(
+            ranked.iter().map(|c| c.source).collect::<Vec<_>>(),
+            [SourceKind::Tab, SourceKind::Bookmark, SourceKind::History]
+        );
+    }
+
+    #[test]
+    fn a_stronger_match_beats_the_source_bonus() {
+        // History with an exact title (4*10) outranks a bookmark whose
+        // title merely contains the query (1*10 + 12).
+        let ranked = rank_candidates(
+            vec![
+                candidate(SourceKind::Bookmark, "https://b.test/", 1, 0),
+                candidate(SourceKind::History, "https://h.test/", 4, 1),
+            ],
+            false,
+            PAGE_ROWS,
+        );
+        assert_eq!(ranked[0].source, SourceKind::History);
+    }
+
+    #[test]
+    fn dedupe_keeps_the_tab_over_the_bookmark_over_the_history_row() {
+        let ranked = rank_candidates(
+            vec![
+                candidate(SourceKind::History, "http://example.com/a", 3, 0),
+                candidate(SourceKind::Bookmark, "https://www.example.com/a", 3, 1),
+                candidate(SourceKind::Tab, "https://EXAMPLE.com/a/", 3, 2),
+                candidate(SourceKind::History, "https://other.test/", 1, 3),
+            ],
+            false,
+            PAGE_ROWS,
+        );
+        assert_eq!(ranked.len(), 2);
+        assert_eq!(ranked[0].source, SourceKind::Tab);
+        assert_eq!(ranked[0].tab_id, 7);
+    }
+
+    #[test]
+    fn ranking_caps_at_the_popup_page_row_limit() {
+        let many: Vec<Candidate> = (0..12)
+            .map(|i| candidate(SourceKind::History, &format!("https://h{i}.test/"), 2, i))
+            .collect();
+        assert_eq!(rank_candidates(many, false, PAGE_ROWS).len(), PAGE_ROWS);
+    }
+
+    #[test]
+    fn a_private_window_keeps_only_its_own_tabs() {
+        let ranked = rank_candidates(
+            vec![
+                candidate(SourceKind::History, "https://h.test/", 4, 0),
+                candidate(SourceKind::Bookmark, "https://b.test/", 4, 1),
+                candidate(SourceKind::Tab, "https://t.test/", 1, 2),
+            ],
+            true,
+            PAGE_ROWS,
+        );
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].source, SourceKind::Tab);
+    }
+
+    #[test]
+    fn inline_completion_fills_the_rest_of_a_ranked_prefix() {
+        let urls = ["https://github.com/thepfy/t3".to_string()];
+        assert_eq!(
+            inline_completion("gith", &urls, false),
+            Some(Completion {
+                text: "github.com/thepfy/t3".into(),
+                select_from: 4,
+            })
+        );
+        // The typed case is kept; the rest takes the candidate's form.
+        assert_eq!(
+            inline_completion("GIT", &urls, false).unwrap().text,
+            "GIT".to_owned() + "hub.com/thepfy/t3"
+        );
+        // Scheme and www. are stripped before matching.
+        let www = ["https://www.example.com/path".to_string()];
+        assert_eq!(
+            inline_completion("example.com/p", &www, false)
+                .unwrap()
+                .text,
+            "example.com/path"
+        );
+    }
+
+    #[test]
+    fn inline_completion_refuses_searches_space_and_deletion() {
+        let urls = [
+            "https://github.com/foo".to_string(),
+            "https://example.com/x".to_string(),
+        ];
+        assert_eq!(inline_completion("hello world", &urls, false), None);
+        assert_eq!(inline_completion("how do i…", &urls, false), None);
+        assert_eq!(inline_completion("", &urls, false), None);
+        assert_eq!(inline_completion("gith", &urls, true), None, "deleting");
+        assert_eq!(
+            inline_completion("github.com/foo", &urls, false),
+            None,
+            "exact"
+        );
+        assert_eq!(inline_completion("zzz", &urls, false), None, "no prefix");
+        assert_eq!(inline_completion("  gith", &urls, false), None);
+    }
+
+    #[test]
+    fn deletion_covers_shrinking_and_removing_a_completion() {
+        assert!(is_deleting("github", "githu", false));
+        assert!(
+            is_deleting("gith", "gith", true),
+            "Backspace over the completion"
+        );
+        assert!(!is_deleting("gith", "gith", false));
+        assert!(
+            !is_deleting("gith", "github", true),
+            "typed over the selection"
+        );
+        assert!(!is_deleting("", "g", false));
     }
 }

@@ -13,6 +13,8 @@ export struct SuggestRow {
     host: string,
     /// 0 = page, 1 = recent search, 2 = search with the default engine.
     kind: int,
+    /// "" or a source marker at the row's right: "Bookmark" / "Switch to tab".
+    badge: string,
     /// First letter, for a page without a favicon.
     initial: string,
     favicon: image,
@@ -152,6 +154,14 @@ export component AddressSuggest inherits Window {
                             font-size: 12.5px;
                             vertical-alignment: center;
                         }
+                    }
+
+                    if row.badge != "": Text {
+                        text: row.badge;
+                        color: highlighted ? Theme.on-row-selected : Theme.accent-2;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
                     }
 
                     Rectangle {

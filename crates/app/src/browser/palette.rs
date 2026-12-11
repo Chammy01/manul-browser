@@ -84,7 +84,9 @@ impl Match {
     }
 }
 
-fn match_score(title: &str, detail: &str, query: &str) -> Option<u8> {
+/// Match quality 0..=4 (`None` = no match). `query` must be lowercase.
+/// Shared with the address-bar suggestions (`suggest.rs`).
+pub(super) fn match_score(title: &str, detail: &str, query: &str) -> Option<u8> {
     if query.is_empty() {
         return Some(0);
     }
