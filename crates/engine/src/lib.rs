@@ -785,6 +785,7 @@ impl Engine {
             doc_scripts.clone(),
         )
         .map_err(engine_error)?;
+        docscript::register(&core, &doc_scripts).map_err(engine_error)?;
         cosmetic::register(&core, hooks.clone(), on_event.clone(), doc_scripts)
             .map_err(engine_error)?;
         // Before the first navigation so page scripts never see real values.

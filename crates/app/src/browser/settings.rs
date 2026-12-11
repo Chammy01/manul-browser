@@ -568,11 +568,15 @@ impl Browser {
             "updating": self.refresh.in_flight.get(),
             "failed": self.refresh.error.borrow().is_some(),
             "error": self.refresh.error.borrow().clone(),
-            "scriptlets": match manul_shields::library::status(&shields.config) {
+            "scriptlets": match manul_shields::library::status(
+                &shields.config,
+                &crate::update::manifest_verifier(),
+            ) {
                 manul_shields::library::LibraryStatus::Ready => "ready",
                 manul_shields::library::LibraryStatus::Failed => "failed",
                 manul_shields::library::LibraryStatus::Missing => "missing",
             },
+            "scriptletVersion": shields.engine.library_version_label(&shields.config),
         });
         view["update"] = self.update_json();
         view["about"] = json!({

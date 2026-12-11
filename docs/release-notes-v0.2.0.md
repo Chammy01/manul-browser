@@ -67,3 +67,9 @@ A unified address bar and an optional vertical tab sidebar, on top of
 
 No database schema change: profiles used by v0.1.10–v0.1.12 open in v0.2.0, and vice versa. As
 before, v0.1.8 and earlier cannot open a profile used by v0.1.9 or later.
+
+## Shields
+
+- **Scriptlet library refresh.** The uBlock Origin scriptlet library is no longer tied to a Manul release: at most once a week Manul fetches a signed manifest (`scriptlets-manifest.json`, verified against the same release keys as app updates), downloads the named uBO sources at that commit, checks every hash, converts the whole library, and only then swaps it in atomically — keeping the previous library for rollback. A bad signature, hash mismatch or conversion failure changes nothing and retries after 24 hours. The built-in uBO 1.77.4 pin remains the baseline, and Settings -> Filter lists shows which library is active.
+- **youtube-nocookie.com pages.** Visiting `youtube-nocookie.com` directly now gets the same YouTube scriptlet treatment as youtube.com (the filter lists target youtube.com hosts, so Manul applies that set for the same path on the two nocookie hosts only). Embedded players inside other sites' pages remain a known limitation: WebView2 has no per-frame document-start script API, so there is no clean way to run the scriptlets before an embed's player code.
+- **Late-injection race fix.** When a document-start scriptlet registration lost its race with page creation, the post-load fallback could be skipped even though the scriptlets never ran in that document. The decision is now explicit (covered / not covered / lost the race / navigation moved on) and the fallback runs in the lost-race case.

@@ -282,8 +282,10 @@ fn handle_message(
     // ExecuteScript is asynchronous. The token check prevents late replies
     // from affecting a replacement document.
     let _ = unsafe { core.ExecuteScript(&HSTRING::from(js), None) };
-    // A document-start registration already ran these scriptlets; running them
-    // again after load would only double-wrap the page's APIs.
+    // A document-start script that completed before this document was created
+    // already ran these scriptlets; running them again after load would only
+    // double-wrap the page's APIs. (One that lost that race has not run in
+    // this document, so `covers` is false and the late injection runs.)
     if let Some(script) = script.filter(|_| !doc_scripts.covers(&url)) {
         // A scriptlet parse error must not suppress the style or observer.
         let js = format!(

@@ -257,7 +257,7 @@ fn refresh_skips_a_new_list_that_fails() {
 fn cache_round_trip_and_corruption() {
     let dir = tempfile::tempdir().unwrap();
     let config = config(&dir);
-    assert!(update_due(&config));
+    assert!(update_due(&config, &library::never_verify()));
     let mut shields = Shields::new(config.clone());
     let counts = || {
         vec![ListRuleCount {
@@ -275,7 +275,7 @@ fn cache_round_trip_and_corruption() {
             None,
         ))
         .unwrap();
-    assert!(update_due(&config));
+    assert!(update_due(&config, &library::never_verify()));
     // No scriptlet library is cached here; a recent failed download keeps it
     // from making the lists "due" again.
     library::note_failure(&config);
@@ -288,7 +288,7 @@ fn cache_round_trip_and_corruption() {
             None,
         ))
         .unwrap();
-    assert!(!update_due(&config));
+    assert!(!update_due(&config, &library::never_verify()));
     assert_eq!(shields.status().rule_count, RULES.lines().count());
     assert_eq!(shields.status().per_list, counts());
     assert_eq!(Shields::new(config.clone()).status(), shields.status());
@@ -298,7 +298,7 @@ fn cache_round_trip_and_corruption() {
     std::fs::write(&path, data).unwrap();
     assert_eq!(Shields::new(config.clone()).status(), shields.status());
     std::fs::write(path, b"broken").unwrap();
-    assert!(update_due(&config));
+    assert!(update_due(&config, &library::never_verify()));
     assert_eq!(Shields::new(config).status().rule_count, 0);
 }
 
@@ -353,7 +353,7 @@ fn downloads_real_lists() {
     let dir = tempfile::tempdir().unwrap();
     let config = config(&dir);
     let start = std::time::Instant::now();
-    let update = download_lists(&config, &[]).unwrap();
+    let update = download_lists(&config, &[], &library::never_verify()).unwrap();
     let download = start.elapsed();
     let mut shields = Shields::new(config.clone());
     let install_start = std::time::Instant::now();
@@ -366,7 +366,7 @@ fn downloads_real_lists() {
     assert!(count > 0);
     // The pinned scriptlet library was fetched, verified and cached, and the
     // YouTube lists now yield an injectable script for the watch page.
-    assert!(library::load(&config).is_some());
+    assert!(library::load(&config, &library::never_verify()).is_some());
     let youtube = shields
         .page_cosmetics("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         .script

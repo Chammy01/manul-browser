@@ -137,6 +137,9 @@ pub struct Shields {
     resources: Vec<Resource>,
     /// Trusted scriptlets (used only by first-party uBO lists) are available.
     trusted_scriptlets: bool,
+    /// Verifies signed scriptlet-library manifests at load (app-supplied
+    /// release keys). The never-verify default loads only the built-in pin.
+    verifier: library::ManifestVerifier,
     /// Cosmetic exceptions of the last page asked about by `generic_hide_css`
     /// (it runs on every DOM-mutation batch, so don't recompute per call).
     exceptions: RefCell<Option<(String, GenericExceptions)>>,
@@ -151,6 +154,12 @@ impl Shields {
     /// Load cached lists/engine from `config.data_dir` if present. Never touches
     /// the network; with no cache it starts empty (allows everything).
     pub fn new(config: ShieldsConfig) -> Self {
+        Self::new_with_verifier(config, library::never_verify())
+    }
+
+    /// Like [`Shields::new`], with the app's manifest-signature verifier so a
+    /// refreshed (signed) scriptlet library also loads.
+    pub fn new_with_verifier(config: ShieldsConfig, verifier: library::ManifestVerifier) -> Self {
         let cached = std::fs::create_dir_all(&config.data_dir)
             .and_then(|()| cache::load(&config))
             .unwrap_or_else(|error| {
@@ -168,12 +177,13 @@ impl Shields {
             )
         });
         // Scriptlet library: without it `+js(...)` rules resolve to no script.
-        let resources = library::load(&config).unwrap_or_default();
+        let resources = library::load(&config, &verifier).unwrap_or_default();
         let mut shields = Self {
             engine: Engine::default(),
             status,
             resources,
             trusted_scriptlets: true,
+            verifier,
             exceptions: RefCell::new(None),
         };
         shields.apply_resources(&mut engine);
@@ -196,6 +206,11 @@ impl Shields {
 
     pub fn trusted_scriptlets(&self) -> bool {
         self.trusted_scriptlets
+    }
+
+    /// Provenance of the scriptlet library in `config` (Settings text).
+    pub fn library_version_label(&self, config: &ShieldsConfig) -> String {
+        library::version_label(config, &self.verifier)
     }
 
     fn apply_resources(&self, engine: &mut Engine) {
@@ -236,11 +251,30 @@ impl Shields {
 
     pub fn page_cosmetics(&self, url: &str) -> PageCosmetics {
         let resources = self.engine.url_cosmetic_resources(url);
-        PageCosmetics {
+        let mut page = PageCosmetics {
             css: hide_css(resources.hide_selectors),
             script: Some(resources.injected_script).filter(|script| !script.is_empty()),
             generichide: resources.generichide,
+        };
+        // Direct visits to youtube-nocookie.com: the filter lists target
+        // youtube.com hosts, which do not match the nocookie host, so merge
+        // in what Shields would compute for the same path on www.youtube.com.
+        // Scoped to exactly the two nocookie hosts (see `youtube_alias_url`).
+        if let Some(aliased) = youtube_alias_url(url) {
+            let alt = self.engine.url_cosmetic_resources(&aliased);
+            page.generichide = page.generichide || alt.generichide;
+            if page.script.is_none() {
+                page.script = Some(alt.injected_script).filter(|script| !script.is_empty());
+            }
+            let alt_css = hide_css(alt.hide_selectors);
+            for line in alt_css.lines() {
+                if !page.css.lines().any(|existing| existing == line) {
+                    page.css.push_str(line);
+                    page.css.push('\n');
+                }
+            }
         }
+        page
     }
 
     /// Generic hiding for class names / ids observed in the DOM. Returns CSS
@@ -249,11 +283,18 @@ impl Shields {
         let mut cached = self.exceptions.borrow_mut();
         if cached.as_ref().is_none_or(|(page, _)| page != url) {
             let resources = self.engine.url_cosmetic_resources(url);
+            let mut generichide = resources.generichide;
+            let mut exceptions = resources.exceptions;
+            if let Some(aliased) = youtube_alias_url(url) {
+                let alt = self.engine.url_cosmetic_resources(&aliased);
+                generichide = generichide || alt.generichide;
+                exceptions.extend(alt.exceptions);
+            }
             *cached = Some((
                 url.to_owned(),
                 GenericExceptions {
-                    generichide: resources.generichide,
-                    exceptions: resources.exceptions,
+                    generichide,
+                    exceptions,
                 },
             ));
         }
@@ -289,6 +330,24 @@ impl Shields {
         self.exceptions.borrow_mut().take();
         Ok(())
     }
+}
+
+/// The same URL on `www.youtube.com`, when `url` is a direct
+/// youtube-nocookie.com visit (bare host or `www.`). Filter-list rules are
+/// written for youtube.com hosts and do not match the nocookie host, so
+/// direct visits borrow the youtube.com cosmetic/scriptlet set for the same
+/// path. Every other host — including lookalikes such as
+/// `youtube-nocookie.com.evil.example` — is left alone.
+fn youtube_alias_url(url: &str) -> Option<String> {
+    let parsed = Url::parse(url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let host = host.trim_end_matches('.');
+    if host != "youtube-nocookie.com" && host != "www.youtube-nocookie.com" {
+        return None;
+    }
+    let mut aliased = parsed;
+    aliased.set_host(Some("www.youtube.com")).ok()?;
+    Some(aliased.to_string())
 }
 
 fn count_rules(text: &str) -> usize {
@@ -401,13 +460,16 @@ fn is_hostname(text: &str) -> bool {
 }
 
 /// True when the cached lists are missing or older than `LIST_MAX_AGE`.
-pub fn update_due(config: &ShieldsConfig) -> bool {
+pub fn update_due(config: &ShieldsConfig, verifier: &library::ManifestVerifier) -> bool {
     cache::last_updated(config)
         .and_then(|timestamp| timestamp.elapsed().ok())
         .is_none_or(|age| age > LIST_MAX_AGE)
         // An install upgraded from a build without the scriptlet library
         // fetches it on the next refresh rather than waiting a day.
-        || library::fetch_due(config)
+        || library::fetch_due(config, verifier)
+        // A signed-manifest refresh that is due rides along with the next
+        // list refresh (at most once a week, 24 h backoff after failure).
+        || library::refresh_due(config)
         // Lists downloaded by an older build lack Quick fixes and trust.
         || std::fs::read_to_string(config.data_dir.join(LIST_SET_FILE)).ok().as_deref()
             != Some(LIST_SET_ID)
@@ -488,14 +550,19 @@ const DEFAULT_LISTS: &[ListSource] = &[
 /// `cached` names the lists of the engine in use. If any of those fails to
 /// download this is an error and nothing is installed: a flaky connection
 /// must not drop a list (for instance a trusted one) from a working engine.
-pub fn download_lists(config: &ShieldsConfig, cached: &[String]) -> Result<ListUpdate> {
+pub fn download_lists(
+    config: &ShieldsConfig,
+    cached: &[String],
+    verifier: &library::ManifestVerifier,
+) -> Result<ListUpdate> {
     let agent = list_agent();
     let (lists, per_list) = collect_lists(DEFAULT_LISTS, cached, |url| {
         fetch_text(&agent, url, MAX_LIST_BYTES)
     })?;
-    // The scriptlet library is pinned: reuse the cache, download only when it
-    // is missing. A failure leaves the lists usable and is retried next time.
-    let resources = library::load(config).or_else(|| match library::download() {
+    // The scriptlet library: reuse the cache (built-in pin or a verified
+    // signed refresh), download the pin only when nothing loads. A failure
+    // leaves the lists usable and is retried next time.
+    let mut resources = library::load(config, verifier).or_else(|| match library::download() {
         Ok(sources) => {
             if let Err(error) = library::save(config, &sources) {
                 eprintln!("Manul Shields scriptlet cache: {error}");
@@ -510,6 +577,15 @@ pub fn download_lists(config: &ShieldsConfig, cached: &[String]) -> Result<ListU
             None
         }
     });
+    // Signed-manifest refresh, at most weekly (24 h backoff after failure):
+    // only a fully verified and converted library replaces the current one.
+    if library::refresh_due(config) {
+        match library::refresh(config, verifier) {
+            Ok(Some(refreshed)) => resources = Some(refreshed),
+            Ok(None) => {}
+            Err(error) => eprintln!("Manul Shields scriptlet refresh: {error}"),
+        }
+    }
     let lists: Vec<(&str, bool)> = lists
         .iter()
         .map(|(text, trusted)| (text.as_str(), *trusted))
