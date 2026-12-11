@@ -33,6 +33,7 @@ mod interception;
 mod internal;
 mod memory;
 mod pip;
+mod reader;
 mod site;
 pub mod theme;
 mod userscripts;
@@ -42,11 +43,18 @@ use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
     rc::Rc,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 pub use internal::ClearData;
 pub use memory::{MemorySnapshot, ProcessUsage};
+pub use reader::{
+    MAX_READER_HTML_BYTES, ReaderCapture, can_use_reader, is_reader_url, reader_source_url,
+    reader_url_for,
+};
 pub use userscripts::parse_user_script;
 pub use zapper::ZAP_MESSAGE_PREFIX;
 
@@ -128,6 +136,8 @@ pub mod accelerator {
     pub const LAST_TAB: &str = "Ctrl+9";
     /// Element Zapper (Ctrl+Shift+Z stays the page's Redo).
     pub const ZAPPER: &str = "Alt+Shift+Z";
+    // v0.2.0 Reader view (Ctrl+R stays Reload).
+    pub const READER: &str = "Ctrl+Alt+R";
 }
 
 /// M4: which cookie/storage jar a tab lives in.
@@ -752,7 +762,8 @@ impl Engine {
         if let Some(name) = profile.profile_name() {
             builder = builder.with_profile_name(name);
         }
-        builder = internal::configure(builder, on_event.clone());
+        let reader_images_allowed = Arc::new(AtomicBool::new(false));
+        builder = internal::configure(builder, on_event.clone(), reader_images_allowed.clone());
         // On Windows a wry context supplies the profile path. Explicitly reuse
         // the first controller's environment for subsequent tabs.
         if let Some(environment) = self.shared_environment() {
@@ -787,7 +798,8 @@ impl Engine {
         pip::register(&core, on_event.clone()).map_err(engine_error)?;
         let find = find::register(&core, on_event.clone()).map_err(engine_error)?;
         let zapper = zapper::register(&core, on_event.clone()).map_err(engine_error)?;
-        let internal = internal::register(&core, on_event.clone()).map_err(engine_error)?;
+        let internal = internal::register(&core, on_event.clone(), reader_images_allowed)
+            .map_err(engine_error)?;
         let site = site::register(&controller, &core, &environment, hooks, on_event.clone())
             .map_err(engine_error)?;
         register_events(&controller, &core, on_event, find.1.clone()).map_err(engine_error)?;
@@ -1191,6 +1203,7 @@ fn match_shortcut(
             Some(SELECT_TAB[usize::from(key.0 - VK_NUMPAD1.0)])
         }
         (false, true, true, VK_Z) => Some(ZAPPER),
+        (true, false, true, VK_R) => Some(READER),
         _ => None,
     }
 }
@@ -1218,6 +1231,9 @@ impl TabView {
 
     /// App-initiated navigation (address bar, palette, internal pages).
     pub fn navigate(&self, url: &str) -> Result<()> {
+        if !is_reader_url(url) {
+            self.internal.set_reader_images_allowed(false);
+        }
         self.internal.allow_navigation(url);
         self.view.load_url(url).map_err(engine_error)
     }
@@ -1457,6 +1473,31 @@ mod tests {
         assert!(fires_on(COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN));
         assert!(!fires_on(COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP));
         assert!(!fires_on(COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_UP));
+    }
+
+    #[test]
+    fn ctrl_alt_r_matches_reader_without_taking_reload_or_redo() {
+        const VK_R: u32 = 0x52;
+        assert_eq!(
+            match_shortcut(VK_R, true, false, true, false),
+            Some(accelerator::READER)
+        );
+        // Ctrl+R stays Reload; other R combos stay the page's.
+        assert_eq!(
+            match_shortcut(VK_R, true, false, false, false),
+            Some(accelerator::RELOAD)
+        );
+        for (control, shift, alt) in [
+            (false, false, true),
+            (true, true, true),
+            (false, true, true),
+        ] {
+            assert_eq!(
+                match_shortcut(VK_R, control, shift, alt, false),
+                None,
+                "ctrl={control} shift={shift} alt={alt}"
+            );
+        }
     }
 
     #[test]
