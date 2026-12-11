@@ -1068,4 +1068,23 @@ export component AppWindow inherits Window {
         }
     }
     in property <string> tab-toast;
+
+    // Subtle grey outline on the outer window edge (this window is frameless).
+    // Decorative only: a plain Rectangle with no TouchArea, so it never takes
+    // pointer events (native resize hit-testing runs in WM_NCHITTEST on the
+    // way in, window_frame.rs), and it is absolutely positioned over the
+    // existing layout, so nothing shifts. The WebView child starts inside the
+    // ~6px resize inset (content_bounds in browser.rs), so the 1px line on
+    // the left/right/bottom edges sits in that clear band and stays visible;
+    // the top edge is drawn over the chrome. Hidden when maximized, matching
+    // the zero resize inset in that state.
+    if !root.is-maximized: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: transparent;
+        border-width: 1px;
+        border-color: Theme.window-border;
+    }
 }

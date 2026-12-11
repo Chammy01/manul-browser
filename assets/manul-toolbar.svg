@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="24" height="24">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-64 21 640 640" width="24" height="24">
  <title>Manul (toolbar mark)</title>
+ <g transform="translate(256 341) scale(1.12) translate(-256 -341)">
  <defs>
   <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
    <rect width="512" height="512" fill="#fff"/>
@@ -16,4 +17,5 @@
  <path d="M0 512L0 350C10 332 22 316 33 303C24 280 22 262 23 244C24 210 38 186 62 179C90 172 125 186 147 197C175 182 215 170 256 170C297 170 337 182 365 197C387 186 422 172 450 179C474 186 488 210 489 244C490 262 488 280 479 303C490 316 502 332 512 350L512 512Z" fill="#fff" mask="url(#cut)"/>
  <path d="M153.74 292.02L197.06 295.78C197.06 312.88 187.94 325.42 175.4 325.42C162.86 325.42 153.74 312.88 153.74 292.02Z" fill="#fff"/>
  <path d="M358.26 292.02L314.94 295.78C314.94 312.88 324.06 325.42 336.6 325.42C349.14 325.42 358.26 312.88 358.26 292.02Z" fill="#fff"/>
+ </g>
 </svg>
