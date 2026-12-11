@@ -24,11 +24,12 @@ At 10 tabs Manul's five samples ranged 233-281 MiB. Earlier runs on the same mac
 
 ## Features
 
-Tabs (pin, mute, drag-reorder, duplicate, sleep), find in page, command palette, bookmarks (import and export),
+Tabs (pin, mute, drag-reorder, duplicate, sleep; optional vertical sidebar via Settings -> Tabs & memory), find in page, command palette, bookmarks (import and export),
 history, downloads (pause/resume, SHA-256), containers, private windows, Shields (ad and tracker
 blocking), strict DNS-over-HTTPS option, cookie auto-delete, per-site fingerprint protection,
 Element Zapper (`Alt+Shift+Z`), per-tab memory view, crash and hang recovery with session restore,
-and address-bar suggestions with recent searches (never recorded in private windows; toggle and
+and address-bar suggestions — switch to an open tab, bookmarks, history with inline completion and
+recent searches (never recorded in private windows; toggle and
 clear them in Settings -> Search engine, and Clear browsing data removes them too). Six themes
 (Settings -> Appearance): Manul Dark (default), Liquid Glass, Kawaii, Sci-Fi, Cozy Cottage and
 Old-School. Each theme has its own new tab page: favorite and recent sites (pin, hide with Undo,
