@@ -115,6 +115,7 @@ where
     g.set_border_strong(color(t.border_strong));
     g.set_popup_border(color(t.popup_border));
     g.set_key_border(color(t.key_border));
+    g.set_window_border(color(t.window_border));
 
     g.set_ink_display(color(t.ink_display));
     g.set_ink_primary(color(t.ink_primary));

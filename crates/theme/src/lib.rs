@@ -198,6 +198,9 @@ pub struct Tokens {
     pub border_strong: Rgba,
     pub popup_border: Rgba,
     pub key_border: Rgba,
+    /// 1px outer window edge (frameless windows): neutral grey at ~32% alpha
+    /// in every theme, so it reads against any desktop without clashing.
+    pub window_border: Rgba,
 
     // Ink
     pub ink_display: Rgba,

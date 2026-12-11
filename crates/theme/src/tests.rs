@@ -285,6 +285,22 @@ fn newtab_text_meets_aa_on_its_planes() {
     assert!(fails.is_empty(), "{fails:#?}");
 }
 
+/// The frameless-window edge is a subtle neutral grey in every theme:
+/// fully grey (r == g == b), non-transparent, ~25-35% alpha.
+#[test]
+fn window_border_is_a_subtle_neutral_grey_for_every_theme() {
+    for id in ThemeId::ALL {
+        let t = id.tokens().window_border;
+        assert_eq!(t.r(), t.g(), "{id:?} window_border not neutral grey");
+        assert_eq!(t.g(), t.b(), "{id:?} window_border not neutral grey");
+        assert!(
+            (0x40..=0x59).contains(&t.a()),
+            "{id:?} window_border alpha {:#04x} outside ~25-35%",
+            t.a()
+        );
+    }
+}
+
 /// `color` with its alpha replaced.
 fn with_alpha(color: Rgba, alpha: u8) -> Rgba {
     Rgba((color.0 & 0xffff_ff00) | u32::from(alpha))
