@@ -620,10 +620,12 @@ pub fn refresh(
     })
 }
 
+type FetchBytes<'a> = dyn Fn(&str, u64, &[&str]) -> Result<Vec<u8>> + 'a;
+
 fn refresh_with(
     config: &ShieldsConfig,
     verifier: &ManifestVerifier,
-    fetch: &dyn Fn(&str, u64, &[&str]) -> Result<Vec<u8>>,
+    fetch: &FetchBytes,
 ) -> Result<Option<Vec<Resource>>> {
     match refresh_inner(config, verifier, fetch) {
         Ok(resources) => {
@@ -640,7 +642,7 @@ fn refresh_with(
 fn refresh_inner(
     config: &ShieldsConfig,
     verifier: &ManifestVerifier,
-    fetch: &dyn Fn(&str, u64, &[&str]) -> Result<Vec<u8>>,
+    fetch: &FetchBytes,
 ) -> Result<Option<Vec<Resource>>> {
     if !manifest::https_url_on_hosts(manifest::MANIFEST_URL, manifest::MANIFEST_HOSTS)
         || !manifest::https_url_on_hosts(manifest::MANIFEST_SIG_URL, manifest::MANIFEST_HOSTS)

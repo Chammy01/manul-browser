@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+#[cfg(test)]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use manul_storage::UpdateNotice;
 use sha2::{Digest, Sha256};
@@ -52,6 +53,7 @@ const MAX_SUMS: u64 = 64 * 1024;
 const MAX_SIG: u64 = 256;
 /// Domain separation: the key signs nothing but release checksum files.
 const SIG_DOMAIN: &[u8] = b"manul-release-sums-v1\n";
+#[cfg(test)]
 const SIG_PREFIX: &str = "manul-sig-v1 ";
 pub const MAX_INSTALLER: u64 = 64 * 1024 * 1024;
 /// Old (<= 0.1.8) staging folder under `%TEMP%`; only cleaned up now.
@@ -1249,7 +1251,7 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
             vec![next.as_str()],
             vec!["", next.as_str()],
         ] {
-            let key = if keys.iter().any(|k| *k == current.as_str()) {
+            let key = if keys.contains(&current.as_str()) {
                 &current_key
             } else {
                 &next_key
