@@ -3,6 +3,9 @@
 //! handlers keep their frozen entry points. Filling requires a user action,
 //! persistence refuses private writes, and management secrets require Hello.
 
+mod audit;
+mod export;
+mod generator;
 mod import;
 
 use std::{
@@ -20,6 +23,8 @@ use slint::{
     CloseRequestResponse, ComponentHandle, ModelRc, PhysicalPosition, SharedString, VecModel,
     winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent},
 };
+
+use zeroize::Zeroizing;
 
 use super::{
     Action, AppResult, Browser,
@@ -42,6 +47,9 @@ pub(super) struct PasswordsState {
     popup: Option<Popup>,
     next_popup: u64,
     access: RefCell<Access>,
+    /// Latest audit flags (ids and booleans only, never plaintext). Cleared
+    /// whenever the vault locks or the saved list changes.
+    audit: RefCell<Option<audit::AuditReport>>,
 }
 
 struct FormDocument {
@@ -110,11 +118,15 @@ enum Operation {
     Copy(i64),
     Edit(i64, SecretString),
     Import(bool),
+    Audit,
 }
 
 /// Work that waits for the one Windows Hello prompt (spec 4.3).
 pub(super) enum Pending {
     Manage(Management),
+    /// CSV export: always a fresh Hello prompt (the vault is locked first),
+    /// never the cached 5-minute unlock. See `begin_password_export`.
+    Export(ExportWork),
     Fill {
         tab: i32,
         generation: u64,
@@ -126,6 +138,68 @@ pub(super) enum Pending {
         username: String,
         password: SecretString,
     },
+}
+
+/// How a `passwords.*` page request is routed. Pure classification so the
+/// routing (generate needs no Hello, export always forces a fresh prompt,
+/// audit follows the managed Hello flow) is unit-testable without a window.
+/// The page-document guard itself lives in `pages.rs` (`page_message` only
+/// dispatches `passwords.*` from the Passwords page) and is re-checked via
+/// `password_document` when a Hello prompt completes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PasswordRoute {
+    List,
+    Lock,
+    ResetVault,
+    Delete,
+    RemoveNever,
+    Generate,
+    CopyGenerated,
+    Export,
+    Audit,
+    Unlock,
+    Reveal,
+    Copy,
+    Edit,
+    Import,
+    Unknown,
+}
+
+fn route_password_request(kind: &str) -> PasswordRoute {
+    match kind {
+        "passwords.list" => PasswordRoute::List,
+        "passwords.lock" => PasswordRoute::Lock,
+        "passwords.resetVault" => PasswordRoute::ResetVault,
+        "passwords.delete" => PasswordRoute::Delete,
+        "passwords.removeNever" => PasswordRoute::RemoveNever,
+        "passwords.generate" => PasswordRoute::Generate,
+        "passwords.copyGenerated" => PasswordRoute::CopyGenerated,
+        "passwords.export" => PasswordRoute::Export,
+        "passwords.audit" => PasswordRoute::Audit,
+        "passwords.unlock" => PasswordRoute::Unlock,
+        "passwords.reveal" => PasswordRoute::Reveal,
+        "passwords.copy" => PasswordRoute::Copy,
+        "passwords.edit" => PasswordRoute::Edit,
+        "passwords.import" => PasswordRoute::Import,
+        _ => PasswordRoute::Unknown,
+    }
+}
+
+fn payload_id(payload: &Value) -> Result<i64, String> {
+    payload["id"]
+        .as_i64()
+        .ok_or_else(|| "Choose a saved password.".to_string())
+}
+
+/// Export is refused in private windows, like import.
+fn export_allowed(is_private: bool) -> bool {
+    !is_private
+}
+
+/// An export request waiting on its forced fresh Windows Hello prompt.
+pub(super) struct ExportWork {
+    document: Document,
+    request: String,
 }
 
 pub(super) enum PasswordsAction {
@@ -189,6 +263,37 @@ impl Browser {
                                 &pending.request,
                                 response,
                             )?;
+                        }
+                    }
+                    Pending::Export(work) => {
+                        let document = work.document;
+                        let request = work.request;
+                        let mut access = self.passwords.access.borrow_mut();
+                        if !access
+                            .verifying
+                            .as_ref()
+                            .is_some_and(|(_, pending_request)| pending_request == &request)
+                        {
+                            return Ok(());
+                        }
+                        access.verifying = None;
+                        drop(access);
+                        if !self.password_document(&document) {
+                            return Ok(());
+                        }
+                        if export_allowed(self.persist.is_private()) {
+                            let result = match result {
+                                Ok(()) => self.execute_password_export(window),
+                                Err(message) => Err(message.into()),
+                            };
+                            if let Some(response) = result.transpose() {
+                                self.page_reply(
+                                    document.tab,
+                                    document.generation,
+                                    &request,
+                                    response,
+                                )?;
+                            }
                         }
                     }
                     Pending::Fill {
@@ -665,15 +770,33 @@ impl Browser {
             nonce: nonce.to_owned(),
         };
         let payload = &request["payload"];
-        let id = || payload["id"].as_i64().ok_or("Choose a saved password.");
-        let kind = request["type"].as_str().unwrap_or_default();
-        let operation = match kind {
-            "passwords.list" => {
-                let rows: Vec<_> = self.store.credentials()?.into_iter().map(|row| json!({
-                    "id": row.id, "origin": row.origin, "username": row.username, "lastUsed": row.last_used_at,
-                })).collect();
+        let id =
+            || payload_id(payload).map_err(|error| -> Box<dyn std::error::Error> { error.into() });
+        let route = route_password_request(request["type"].as_str().unwrap_or_default());
+        let operation = match route {
+            PasswordRoute::List => {
+                let credentials = self.store.credentials()?;
+                let cached_audit = self.cached_audit(&credentials);
+                let rows: Vec<_> = credentials
+                    .iter()
+                    .map(|row| {
+                        let (weak, reused_count) = cached_audit
+                            .as_ref()
+                            .and_then(|report| report.flag(row.id))
+                            .unwrap_or((false, 0));
+                        json!({
+                            "id": row.id, "origin": row.origin, "username": row.username, "lastUsed": row.last_used_at,
+                            "weak": weak, "reusedCount": reused_count,
+                        })
+                    })
+                    .collect();
                 return Ok(Some(json!({
                     "rows": rows,
+                    "audit": cached_audit.as_ref().map(|report| json!({
+                        "weak": report.weak_count,
+                        "reused": report.reused_count,
+                        "total": report.entries.len(),
+                    })),
                     "never": self.store.never_save()?,
                     "private": self.persist.is_private(),
                     "remaining": self.vault.remaining().as_millis() as u64,
@@ -685,12 +808,40 @@ impl Browser {
                     "hello": self.vault.status() != VaultStatus::V1Dpapi || self.vault.hello_available(),
                 })));
             }
-            "passwords.lock" => {
+            PasswordRoute::Lock => {
                 self.vault.lock();
                 self.passwords.access.borrow_mut().verifying = None;
+                *self.passwords.audit.borrow_mut() = None;
                 return Ok(Some(Value::Null));
             }
-            "passwords.resetVault" => {
+            PasswordRoute::Generate => {
+                // No Hello unlock: a generated password is not a saved one.
+                // The Rust copy is zeroized when `generated` drops, right
+                // after the reply value is built; it is never logged.
+                let options = generator::GeneratorOptions::from_json(payload)?;
+                let generated = generator::generate(&options)?;
+                return Ok(Some(json!({ "password": &*generated })));
+            }
+            PasswordRoute::CopyGenerated => {
+                // The generator panel's Copy button: hand the displayed
+                // value back through Rust so it gets exactly the same
+                // private clipboard formats and 30-second auto-clear (only
+                // while the clipboard sequence is unchanged) as Copy on a
+                // saved password.
+                let password = payload["password"]
+                    .as_str()
+                    .filter(|text| !text.is_empty() && text.len() <= 16 * 1024)
+                    .ok_or("There is no generated password to copy.")?;
+                let password = SecretString::new(password.to_owned());
+                let owner =
+                    window_hwnd(window.window()).ok_or("The Manul window is unavailable.")?;
+                crate::vault::copy_password(owner, password.expose())?;
+                return Ok(Some(Value::Null));
+            }
+            PasswordRoute::Export => {
+                return self.begin_password_export(window, &document, request_id);
+            }
+            PasswordRoute::ResetVault => {
                 if self.persist.is_private() {
                     return Err("Manage saved passwords in a regular window.".into());
                 }
@@ -702,16 +853,18 @@ impl Browser {
                 }
                 self.store.reset_vault()?;
                 self.vault.reset();
+                *self.passwords.audit.borrow_mut() = None;
                 self.publish_passwords(window);
                 self.notify_pages(window, PageData::Passwords)?;
                 return Ok(Some(Value::Null));
             }
-            "passwords.delete" | "passwords.removeNever" => {
+            PasswordRoute::Delete | PasswordRoute::RemoveNever => {
                 if self.persist.is_private() {
                     return Err("Manage saved passwords in a regular window.".into());
                 }
-                if kind == "passwords.delete" {
+                if route == PasswordRoute::Delete {
                     self.store.delete_credential(id()?)?;
+                    *self.passwords.audit.borrow_mut() = None;
                 } else {
                     self.store
                         .remove_never_save(payload["origin"].as_str().ok_or("Choose a site.")?)?;
@@ -720,10 +873,11 @@ impl Browser {
                 self.notify_pages(window, PageData::Passwords)?;
                 return Ok(Some(Value::Null));
             }
-            "passwords.unlock" => Operation::Unlock,
-            "passwords.reveal" => Operation::Reveal(id()?),
-            "passwords.copy" => Operation::Copy(id()?),
-            "passwords.edit" => {
+            PasswordRoute::Unlock => Operation::Unlock,
+            PasswordRoute::Reveal => Operation::Reveal(id()?),
+            PasswordRoute::Copy => Operation::Copy(id()?),
+            PasswordRoute::Audit => Operation::Audit,
+            PasswordRoute::Edit => {
                 let id = id()?;
                 let password = self
                     .views
@@ -736,10 +890,10 @@ impl Browser {
                 }
                 Operation::Edit(id, password)
             }
-            "passwords.import" => {
+            PasswordRoute::Import => {
                 Operation::Import(payload["overwrite"].as_bool().unwrap_or(false))
             }
-            _ => return Err("Unknown password action.".into()),
+            PasswordRoute::Unknown => return Err("Unknown password action.".into()),
         };
 
         if self.persist.is_private()
@@ -765,6 +919,92 @@ impl Browser {
             Some((pending.document.clone(), request_id.to_owned()));
         self.begin_unlock(window, Pending::Manage(pending))?;
         Ok(None)
+    }
+
+    /// Cached audit flags for `passwords.list`, or `None`. The cache is
+    /// dropped when the vault is not unlocked (locked or idle-expired) or
+    /// when the saved list no longer matches it exactly; edits, imports,
+    /// deletes, resets and explicit locks clear it at the source too.
+    fn cached_audit(&self, credentials: &[Credential]) -> Option<audit::AuditReport> {
+        let mut cache = self.passwords.audit.borrow_mut();
+        let stale = cache.as_ref().is_some_and(|report| {
+            self.vault.status() != VaultStatus::V2Unlocked
+                || report.entries.len() != credentials.len()
+                || credentials.iter().any(|row| report.flag(row.id).is_none())
+        });
+        if stale {
+            *cache = None;
+        }
+        cache.clone()
+    }
+
+    /// Start an export: refuse private windows, then FORCE a fresh Windows
+    /// Hello prompt by locking the vault first, so the cached 5-minute key
+    /// is never reused for this. A v1 vault enrols/migrates inside
+    /// `begin_unlock` exactly like the other managed actions. Afterwards the
+    /// vault is in whatever state the normal unlock leaves it in (unlocked
+    /// on success, locked on failure) with the usual idle timer.
+    fn begin_password_export(
+        &mut self,
+        window: &AppWindow,
+        document: &Document,
+        request_id: &str,
+    ) -> AppResult<Option<Value>> {
+        if !export_allowed(self.persist.is_private()) {
+            return Err("Export passwords in a regular window.".into());
+        }
+        if self.passwords.access.borrow().verifying.is_some() {
+            return Err("Finish the Windows Hello prompt first.".into());
+        }
+        if self.vault.status() == VaultStatus::V1Dpapi && !self.vault.hello_available() {
+            return Err(SET_UP_HELLO.into());
+        }
+        self.passwords.access.borrow_mut().verifying =
+            Some((document.clone(), request_id.to_owned()));
+        *self.passwords.audit.borrow_mut() = None;
+        self.vault.lock();
+        self.begin_unlock(
+            window,
+            Pending::Export(ExportWork {
+                document: document.clone(),
+                request: request_id.to_owned(),
+            }),
+        )?;
+        Ok(None)
+    }
+
+    /// Runs only after the forced Hello unlock succeeded and the requesting
+    /// document was re-checked. Opens the save dialog first (cancelling
+    /// writes nothing and decrypts nothing), then decrypts row by row into
+    /// the zeroizing CSV buffer, writes it, and zeroizes the buffer.
+    fn execute_password_export(&mut self, window: &AppWindow) -> AppResult<Option<Value>> {
+        let owner = window_hwnd(window.window()).ok_or("The Manul window is unavailable.")?;
+        let Some(path) =
+            export::pick_save_path(owner).map_err(|_| "Couldn't open the save dialog.")?
+        else {
+            return Ok(Some(json!({ "cancelled": true, "count": 0 })));
+        };
+        let rows = self.store.credentials()?;
+        let mut writer = export::CsvWriter::new();
+        for row in &rows {
+            let bytes =
+                self.vault
+                    .open(&row.origin, &row.username, &row.password, row.vault_version)?;
+            let password =
+                std::str::from_utf8(&bytes).map_err(|_| "A saved password could not be read.")?;
+            writer.push_row(
+                &export::site_name(&row.origin),
+                &row.origin,
+                &row.username,
+                password,
+            );
+            // `bytes` (and its plaintext) is zeroized at the end of this
+            // iteration, before the next row is decrypted.
+        }
+        let buffer = writer.into_bytes();
+        export::write_export_file(&path, &buffer)?;
+        drop(buffer);
+        Ok(Some(json!({ "cancelled": false, "count": rows.len() })))
     }
 
     fn execute_password_operation(
@@ -818,8 +1058,53 @@ impl Browser {
                     .credential(*id)?
                     .ok_or("That password no longer exists.")?;
                 self.store_login(&row.origin, &row.username, password)?;
+                *self.passwords.audit.borrow_mut() = None;
                 self.notify_pages(window, PageData::Passwords)?;
                 Value::Null
+            }
+            Operation::Audit => {
+                // Decrypt every row into zeroizing buffers, audit under a
+                // random per-run HMAC key, then drop (zeroize) all of them.
+                // Only flags and summary counts reach the page or the cache.
+                let rows = self.store.credentials()?;
+                let mut plains: Vec<(i64, String, String, Zeroizing<String>)> =
+                    Vec::with_capacity(rows.len());
+                for row in &rows {
+                    let bytes = self.vault.open(
+                        &row.origin,
+                        &row.username,
+                        &row.password,
+                        row.vault_version,
+                    )?;
+                    let password = Zeroizing::new(
+                        String::from_utf8(bytes.to_vec())
+                            .map_err(|_| "A saved password could not be read.")?,
+                    );
+                    plains.push((row.id, row.origin.clone(), row.username.clone(), password));
+                }
+                let entries: Vec<audit::Entry<'_>> = plains
+                    .iter()
+                    .map(|(id, origin, username, password)| audit::Entry {
+                        id: *id,
+                        origin,
+                        username,
+                        password: password.as_str(),
+                    })
+                    .collect();
+                let report = audit::run_audit(&entries)?;
+                drop(plains);
+                let reply = json!({
+                    "entries": report.entries.iter().map(|entry| json!({
+                        "id": entry.id,
+                        "weak": entry.weak,
+                        "reusedCount": entry.reused_count,
+                    })).collect::<Vec<_>>(),
+                    "weak": report.weak_count,
+                    "reused": report.reused_count,
+                    "total": report.entries.len(),
+                });
+                *self.passwords.audit.borrow_mut() = Some(report);
+                reply
             }
             Operation::Import(overwrite) => {
                 let owner =
@@ -847,6 +1132,7 @@ impl Browser {
                         None => skipped += 1,
                     }
                 }
+                *self.passwords.audit.borrow_mut() = None;
                 self.publish_passwords(window);
                 self.notify_pages(window, PageData::Passwords)?;
                 // Spec 5.5 (L3): offer to delete the plaintext CSV. A failed
@@ -904,5 +1190,58 @@ mod tests {
     fn reset_confirmation_is_the_exact_word() {
         assert_eq!(RESET_CONFIRMATION, "RESET");
         assert!(HELLO_UNAVAILABLE.contains("Reset the vault"));
+    }
+
+    #[test]
+    fn request_routing_classifies_every_passwords_kind() {
+        // Generate/copyGenerated are immediate (no Hello); export is its own
+        // forced-reauth route; audit goes through the managed Hello flow.
+        for (kind, route) in [
+            ("passwords.list", PasswordRoute::List),
+            ("passwords.lock", PasswordRoute::Lock),
+            ("passwords.resetVault", PasswordRoute::ResetVault),
+            ("passwords.delete", PasswordRoute::Delete),
+            ("passwords.removeNever", PasswordRoute::RemoveNever),
+            ("passwords.generate", PasswordRoute::Generate),
+            ("passwords.copyGenerated", PasswordRoute::CopyGenerated),
+            ("passwords.export", PasswordRoute::Export),
+            ("passwords.audit", PasswordRoute::Audit),
+            ("passwords.unlock", PasswordRoute::Unlock),
+            ("passwords.reveal", PasswordRoute::Reveal),
+            ("passwords.copy", PasswordRoute::Copy),
+            ("passwords.edit", PasswordRoute::Edit),
+            ("passwords.import", PasswordRoute::Import),
+            ("passwords.nope", PasswordRoute::Unknown),
+            ("bookmarks.export", PasswordRoute::Unknown),
+            ("", PasswordRoute::Unknown),
+        ] {
+            assert_eq!(route_password_request(kind), route, "{kind}");
+        }
+    }
+
+    #[test]
+    fn payload_id_parsing_and_the_export_private_gate() {
+        assert_eq!(payload_id(&json!({ "id": 42 })).unwrap(), 42);
+        assert!(payload_id(&json!({})).is_err());
+        assert!(payload_id(&json!({ "id": "42" })).is_err());
+        assert!(export_allowed(false));
+        assert!(
+            !export_allowed(true),
+            "export is refused in private windows"
+        );
+    }
+
+    #[test]
+    fn generate_request_parsing_rejects_bad_options() {
+        use super::generator::GeneratorOptions;
+        assert!(GeneratorOptions::from_json(&json!({ "length": 20 })).is_ok());
+        assert!(GeneratorOptions::from_json(&json!({ "length": 7 })).is_err());
+        assert!(GeneratorOptions::from_json(&json!({ "length": 65 })).is_err());
+        assert!(
+            GeneratorOptions::from_json(&json!({
+                "lower": false, "upper": false, "digits": false, "symbols": false
+            }))
+            .is_err()
+        );
     }
 }

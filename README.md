@@ -85,6 +85,7 @@ Saved passwords are encrypted with AES-256-GCM under a random vault key. That ke
 secret that only a Windows Hello approval can produce, and each password is bound to its site and
 username. After you approve Windows Hello once, the key stays in memory for 5 minutes of inactivity,
 and locks at once when Windows locks (Win+L).
+The Passwords page can also generate strong passwords (length and character classes, no unlock needed), export all saved passwords to a plaintext CSV after a fresh Windows Hello prompt (formula-looking fields are apostrophe-prefixed so spreadsheets cannot execute them, and Manul's importer reverses that), and check locally for weak or reused passwords.
 Manul v0.1.9 and earlier cannot open a profile that v0.1.10 has used (the database schema changed again), and
 Manul v0.1.8 and earlier also cannot read passwords after the Windows Hello upgrade. Without Windows Hello on the PC, passwords stay protected by your Windows account only (any program
 running as you can read them), and Manul upgrades them the first time you use Windows Hello for
