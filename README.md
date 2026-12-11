@@ -27,7 +27,8 @@ At 10 tabs Manul's five samples ranged 233-281 MiB. Earlier runs on the same mac
 Tabs (pin, mute, drag-reorder, duplicate, sleep; optional vertical sidebar via Settings -> Tabs & memory), find in page, command palette, bookmarks (import and export),
 history, downloads (pause/resume, SHA-256), containers, private windows, Shields (ad and tracker
 blocking), strict DNS-over-HTTPS option, cookie auto-delete, per-site fingerprint protection,
-Element Zapper (`Alt+Shift+Z`), per-tab memory view, crash and hang recovery with session restore,
+Element Zapper (`Alt+Shift+Z`), Reader view (`Ctrl+Alt+R`, images blocked until you load them),
+per-tab memory view, crash and hang recovery with session restore,
 and address-bar suggestions — switch to an open tab, bookmarks, history with inline completion and
 recent searches (never recorded in private windows; toggle and
 clear them in Settings -> Search engine, and Clear browsing data removes them too). Six themes

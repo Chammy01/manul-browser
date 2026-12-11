@@ -42,6 +42,27 @@ A unified address bar and an optional vertical tab sidebar, on top of
   passwords are decrypted just for the check and wiped afterwards, and reuse is matched with keyed
   hashes under a fresh random key that is discarded straight away.
 
+## Reader mode
+
+- **Reader view.** `Ctrl+Alt+R`, Menu → **Reader view**, or “Reader view” in the command palette
+  (http/https pages only) re-renders the article as plain reading text: title, byline, site and
+  estimated reading time, with nothing else competing for attention. Extraction is hardened end to
+  end — Manul reads the page HTML as data (pages over 2 MB are refused), parses it inertly with
+  `DOMParser` on the internal `manul://reader` page, extracts the article with the vendored Mozilla
+  Readability v0.6.0 (Apache-2.0, hash-pinned; see `docs/reader-mode.md`), and sanitizes the
+  result by allowlist before anything reaches the live document: no scripts, styles, forms, frames
+  or event handlers, and links must be http/https. A page with no readable article (or one too
+  large or complex) says so and links straight back — you are never stuck.
+- **Reading controls.** Font size in steps, narrow/medium/wide content width, serif or sans, and a
+  reader theme — Follow Manul theme, Light, Sepia or Dark — applied live and remembered (the only
+  thing Reader view stores). Images are blocked by default behind “Image blocked” placeholders, so
+  no image requests leak; **Load images** opts this tab in to https images only, and the opt-in
+  resets when you leave the reader.
+- **Private by construction.** Reader pages are internal pages, so they never enter history,
+  suggestions, new-tab tiles, session restore or closed tabs, and the extracted article lives only
+  in memory until you leave. Reader view works the same in private windows and records nothing
+  there besides the shared display preferences.
+
 ## Profiles
 
 No database schema change: profiles used by v0.1.10–v0.1.12 open in v0.2.0, and vice versa. As
