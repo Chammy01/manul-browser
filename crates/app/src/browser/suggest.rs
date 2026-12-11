@@ -255,6 +255,15 @@ impl SourceKind {
             Self::History => 0,
         }
     }
+
+    /// Dedupe preference: lower wins.
+    fn priority(self) -> u8 {
+        match self {
+            Self::Tab => 0,
+            Self::Bookmark => 1,
+            Self::History => 2,
+        }
+    }
 }
 
 /// One ranked page candidate (tab, bookmark or history row).
@@ -306,11 +315,27 @@ fn rank_candidates(candidates: Vec<Candidate>, private: bool, limit: usize) -> V
         .into_iter()
         .filter(|c| !private || c.source == SourceKind::Tab)
         .collect();
-    candidates.sort_by(|a, b| b.total().cmp(&a.total()).then(a.seq.cmp(&b.seq)));
-    let mut seen = std::collections::HashSet::new();
-    candidates.retain(|c| seen.insert(normalize_url_key(&c.url)));
-    candidates.truncate(limit);
-    candidates
+    // Dedupe first by source (tab > bookmark > history), so an open tab is
+    // never hidden behind a better-matching bookmark or history row for the
+    // same page; the kept row takes the best match score of its duplicates.
+    candidates.sort_by_key(|c| (c.source.priority(), std::cmp::Reverse(c.score), c.seq));
+    let mut kept: Vec<Candidate> = Vec::with_capacity(candidates.len());
+    let mut index = std::collections::HashMap::new();
+    for candidate in candidates {
+        match index.entry(normalize_url_key(&candidate.url)) {
+            std::collections::hash_map::Entry::Occupied(slot) => {
+                let kept: &mut Candidate = &mut kept[*slot.get()];
+                kept.score = kept.score.max(candidate.score);
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(kept.len());
+                kept.push(candidate);
+            }
+        }
+    }
+    kept.sort_by(|a, b| b.total().cmp(&a.total()).then(a.seq.cmp(&b.seq)));
+    kept.truncate(limit);
+    kept
 }
 
 /// Whether this edit was a deletion: the text shrank, or it exactly removed
@@ -1290,6 +1315,21 @@ mod tests {
             ranked.iter().map(|c| c.source).collect::<Vec<_>>(),
             [SourceKind::Tab, SourceKind::Bookmark, SourceKind::History]
         );
+    }
+
+    #[test]
+    fn a_better_matching_history_row_never_hides_the_open_tab() {
+        let ranked = rank_candidates(
+            vec![
+                candidate(SourceKind::Tab, "https://example.com/a", 1, 0),
+                candidate(SourceKind::History, "https://www.example.com/a/", 4, 1),
+            ],
+            false,
+            PAGE_ROWS,
+        );
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].source, SourceKind::Tab);
+        assert_eq!(ranked[0].score, 4, "keeps the best match of its duplicates");
     }
 
     #[test]
