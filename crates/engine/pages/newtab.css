@@ -63,7 +63,10 @@ svg { display: block; }
 .dots button[aria-current="true"] { transform: scaleX(2.2); margin: 0 5px; background: var(--ink-secondary); }
 
 /* Manul Dark gallery: 3D coverflow. Names stay flat on the caption below. */
-.apps[data-layout=gallery] { width: 100%; height: 236px; margin-top: 22px; perspective: 1100px; perspective-origin: 50% 40%; overflow-x: clip; }
+.apps[data-layout=gallery] { width: 100%; height: 236px; margin-top: 22px; perspective: 1100px; perspective-origin: 50% 40%; overflow-x: clip; cursor: grab; touch-action: pan-y; }
+.apps[data-layout=gallery].dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.apps[data-layout=gallery].dragging .site, .apps[data-layout=gallery].dragging .tile { transition: none !important; }
+.apps[data-layout=gallery] :is(.app, img) { -webkit-user-drag: none; }
 .gallery-stage { position: absolute; inset: 0; transform-style: preserve-3d; }
 [data-layout=gallery] .site { position: absolute; left: 50%; top: 8px; width: 128px; margin-left: -64px; transform-style: preserve-3d; transition: transform 420ms var(--ease-out); }
 [data-layout=gallery] .app { gap: 10px; transform-style: preserve-3d; }
