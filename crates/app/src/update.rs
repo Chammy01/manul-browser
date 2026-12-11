@@ -19,7 +19,6 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use ed25519_dalek::{Signature, VerifyingKey};
 use manul_storage::UpdateNotice;
 use sha2::{Digest, Sha256};
 use windows::{
@@ -264,37 +263,30 @@ impl DownloadError {
 
 /// `manul-sig-v1 <base64 of 64 bytes>` plus an optional line ending, at most
 /// [`MAX_SIG`] bytes. Anything else is `None`.
-fn parse_signature(sig: &[u8]) -> Option<Signature> {
-    if sig.is_empty() || sig.len() as u64 > MAX_SIG {
-        return None;
-    }
-    let body = std::str::from_utf8(sig).ok()?.strip_prefix(SIG_PREFIX)?;
-    let body = body
-        .strip_suffix("\r\n")
-        .or_else(|| body.strip_suffix('\n'))
-        .unwrap_or(body);
-    let bytes: [u8; 64] = STANDARD.decode(body).ok()?.try_into().ok()?;
-    Some(Signature::from_bytes(&bytes))
-}
-
-fn parse_key(key: &str) -> Option<VerifyingKey> {
-    let bytes: [u8; 32] = STANDARD.decode(key).ok()?.try_into().ok()?;
-    VerifyingKey::from_bytes(&bytes).ok()
-}
-
 /// Check the detached signature of the exact `sums` bytes against `keys`
 /// (standard-base64 public keys; unusable or empty ones are skipped). Valid if
-/// any key verifies; with no usable key this always fails (fail closed).
+/// any key verifies; with no usable key this always fails (fail closed). The
+/// parsing/verification itself is shared with the scriptlet manifest check
+/// (`manul_shields::library::verify_detached`).
 pub fn verify_sums_signature(sums: &[u8], sig: &[u8], keys: &[&str]) -> Result<(), DownloadError> {
-    let signature = parse_signature(sig).ok_or(DownloadError::BadSignature)?;
-    let mut message = Vec::with_capacity(SIG_DOMAIN.len() + sums.len());
-    message.extend_from_slice(SIG_DOMAIN);
-    message.extend_from_slice(sums);
-    let valid = keys
-        .iter()
-        .filter_map(|key| parse_key(key))
-        .any(|key| key.verify_strict(&message, &signature).is_ok());
-    valid.then_some(()).ok_or(DownloadError::BadSignature)
+    manul_shields::library::verify_detached(SIG_DOMAIN, sums, sig, keys)
+        .then_some(())
+        .ok_or(DownloadError::BadSignature)
+}
+
+/// Verifier for signed scriptlet-library manifests, against the same embedded
+/// release keys as the updater (`CURRENT`/`NEXT`), domain-separated so a
+/// release-checksum signature can never verify a scriptlet manifest.
+pub fn manifest_verifier() -> manul_shields::library::ManifestVerifier {
+    let keys = update_keys::embedded();
+    std::sync::Arc::new(move |message, sig| {
+        manul_shields::library::verify_detached(
+            manul_shields::library::manifest::MANIFEST_SIG_DOMAIN,
+            message,
+            sig,
+            &keys,
+        )
+    })
 }
 
 /// Verify first, then hand the authenticated bytes to `parse`. `parse` never
@@ -1236,6 +1228,63 @@ fd356fe7012f644aeef290f03720ea9664c68c6b80f08c524b12dc47edfdbc52 *manul-v0.1.5-w
             verify_sums_signature(sums, &sign(&key, sums), &[&public]),
             Ok(())
         );
+    }
+
+    #[test]
+    fn manifest_verifier_accepts_current_and_next_keys_only() {
+        let manifest = br#"{"schema":1,"sequence":1}"#;
+        let sign_manifest = |key: &SigningKey, message: &[u8]| {
+            let mut signed = manul_shields::library::manifest::MANIFEST_SIG_DOMAIN.to_vec();
+            signed.extend_from_slice(message);
+            sig_file(&raw_sig(key, &signed))
+        };
+        let (current_key, current) = keypair(1);
+        let (next_key, next) = keypair(2);
+        let (outsider_key, _) = keypair(3);
+        // Both embedded slots verify (the closure reads update_keys in the
+        // shipped binary; here the keys are injected the same way via
+        // verify_detached with throwaway keys).
+        for keys in [vec![current.as_str(), ""], vec![next.as_str()], vec!["", next.as_str()]] {
+            let key = if keys.iter().any(|k| *k == current.as_str()) {
+                &current_key
+            } else {
+                &next_key
+            };
+            assert!(keys.iter().any(|k| {
+                manul_shields::library::verify_detached(
+                    manul_shields::library::manifest::MANIFEST_SIG_DOMAIN,
+                    manifest,
+                    &sign_manifest(key, manifest),
+                    &[k],
+                )
+            }));
+        }
+        let verifier = |message: &[u8], sig: &[u8]| {
+            manul_shields::library::verify_detached(
+                manul_shields::library::manifest::MANIFEST_SIG_DOMAIN,
+                message,
+                sig,
+                &[current.as_str(), next.as_str()],
+            )
+        };
+        assert!(verifier(manifest, &sign_manifest(&current_key, manifest)));
+        assert!(verifier(manifest, &sign_manifest(&next_key, manifest)));
+        assert!(!verifier(manifest, &sign_manifest(&outsider_key, manifest)), "wrong key");
+        let mut tampered = manifest.to_vec();
+        tampered[12] ^= 1;
+        assert!(!verifier(&tampered, &sign_manifest(&current_key, manifest)), "tampered manifest");
+        let mut bad_sig = sign_manifest(&current_key, manifest);
+        bad_sig[40] ^= 1;
+        assert!(!verifier(manifest, &bad_sig), "tampered signature");
+        // A sums-domain signature must not verify a manifest (and vice versa).
+        assert!(!verifier(manifest, &sign(&current_key, manifest)));
+        assert_eq!(
+            verify_sums_signature(manifest, &sign_manifest(&current_key, manifest), &[&current]),
+            Err(DownloadError::BadSignature)
+        );
+        // The shipped verifier is bound to the embedded keys and fails closed
+        // for a throwaway signature.
+        assert!(!manifest_verifier()(manifest, &sign_manifest(&outsider_key, manifest)));
     }
 
     #[test]

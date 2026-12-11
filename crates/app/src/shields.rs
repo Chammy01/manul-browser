@@ -14,7 +14,8 @@ pub struct ShieldsState {
 
 impl ShieldsState {
     pub fn new(config: ShieldsConfig, store: &SessionStore) -> manul_storage::Result<Self> {
-        let engine = Shields::new(config.clone());
+        let engine =
+            Shields::new_with_verifier(config.clone(), crate::update::manifest_verifier());
         let status = engine.status();
         Ok(Self {
             engine,

@@ -131,7 +131,7 @@ impl Shared {
         config: ShieldsConfig,
         vault: Rc<dyn Vault>,
     ) -> AppResult<Rc<Self>> {
-        let refresh_lists = update_due(&config);
+        let refresh_lists = update_due(&config, &crate::update::manifest_verifier());
         let shields = Rc::new(RefCell::new(ShieldsState::new(config, &store)?));
         let privacy = privacy::PrivacyState::new(&store)?;
         let scripts = userscripts::ScriptsShared::new(&store)?;
@@ -940,7 +940,7 @@ impl Browser {
             Action::UpdateLists => self.start_list_update(),
             Action::ListsReady => self.install_list_update(),
             Action::ListsTick => {
-                let due = update_due(&self.shields.borrow().config);
+                let due = update_due(&self.shields.borrow().config, &crate::update::manifest_verifier());
                 if should_refresh(due, self.refresh.in_flight.get(), self.kind.is_private()) {
                     self.start_list_update();
                 }
@@ -1115,7 +1115,7 @@ impl Browser {
         if self.list_update.is_some() || self.refresh.in_flight.get() {
             return;
         }
-        let (config, cached) = {
+        let (config, cached, verifier) = {
             let shields = self.shields.borrow();
             let names: Vec<String> = shields
                 .status
@@ -1123,14 +1123,14 @@ impl Browser {
                 .iter()
                 .map(|list| list.name.clone())
                 .collect();
-            (shields.config.clone(), names)
+            (shields.config.clone(), names, crate::update::manifest_verifier())
         };
         let (tx, rx) = mpsc::channel();
         let window = self.window.clone();
         let worker = std::thread::Builder::new()
             .name("manul-filter-download".into())
             .spawn(move || {
-                if tx.send(download_lists(&config, &cached)).is_ok() {
+                if tx.send(download_lists(&config, &cached, &verifier)).is_ok() {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(window) = window.upgrade() {
                             window.invoke_shields_lists_ready();

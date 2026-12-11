@@ -96,7 +96,7 @@ function renderLists(lists) {
   const scriptlets = byId('scriptletStatus');
   scriptlets.className = 'row-desc';
   scriptlets.textContent = {
-    ready: 'Loaded (uBlock Origin 1.77.4)',
+    ready: lists.scriptletVersion ? `Loaded (${lists.scriptletVersion})` : 'Loaded (uBlock Origin 1.77.4)',
     missing: 'Not downloaded yet. It downloads with the next list update.',
     failed: 'Missing: the last download failed. It is retried later.',
   }[lists.scriptlets] || 'Unknown';
