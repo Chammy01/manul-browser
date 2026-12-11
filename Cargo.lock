@@ -3158,6 +3158,7 @@ version = "0.1.12"
 dependencies = [
  "adblock",
  "base64",
+ "ed25519-dalek",
  "serde",
  "serde_json",
  "sha2",

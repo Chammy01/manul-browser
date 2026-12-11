@@ -16,9 +16,9 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     io::{self, Write},
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::{AtomicU64, Ordering}},
+    time::{Duration, SystemTime},
 };
 
 use adblock::resources::{MimeType, PermissionMask, Resource, ResourceType};
@@ -27,6 +27,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{Result, ShieldsConfig, ShieldsError};
+
+pub mod manifest;
+
+pub use manifest::verify_detached;
 
 /// uBlock Origin release the library is pinned to.
 pub const UBO_VERSION: &str = "1.77.4";
@@ -37,7 +41,22 @@ pub const LIBRARY_ID: &str = "ubo-1.77.4-107ff911f2c0-v2";
 
 const BASE_URL: &str = "https://raw.githubusercontent.com/gorhill/uBlock";
 const CACHE_FILE: &str = "scriptlets.cache";
+const CACHE_PREV_FILE: &str = "scriptlets.cache.prev";
+/// Cache id for a library installed from the signed manifest. The manifest
+/// bytes and signature are stored inside the cache entry itself.
+const REFRESHED_ID: &str = "refreshed-v1";
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Verifies a manifest and its detached signature. Supplied by the app, which
+/// owns the trusted release keys; shields never sees a private key and does
+/// not depend on the app crate. A verifier that always fails is the default
+/// for caches that predate the refresh (the built-in pin needs no signature).
+pub type ManifestVerifier = Arc<dyn Fn(&[u8], &[u8]) -> bool + Send + Sync>;
+
+/// A verifier that rejects every manifest (fail closed).
+pub fn never_verify() -> ManifestVerifier {
+    Arc::new(|_, _| false)
+}
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 /// Every source file used (paths under `src/js/`) at [`UBO_COMMIT`] with its SHA-256.
@@ -250,6 +269,22 @@ fn hex(bytes: &[u8]) -> String {
 struct CacheFile {
     id: String,
     sources: Vec<(String, String)>,
+    /// Signed manifest JSON text (`REFRESHED_ID` caches only).
+    #[serde(default)]
+    manifest: Option<String>,
+    /// Detached signature text of `manifest` (`REFRESHED_ID` caches only).
+    #[serde(default)]
+    sig: Option<String>,
+}
+
+/// A library that passed every verification at load, with its provenance.
+#[derive(Clone)]
+pub struct LoadedLibrary {
+    pub resources: Vec<Resource>,
+    /// Manifest sequence; 0 for the built-in pin.
+    pub sequence: u64,
+    /// uBO version of the library (pinned version for the built-in pin).
+    pub ubo_version: String,
 }
 
 #[cfg(test)]
@@ -275,23 +310,94 @@ fn cache_path(config: &ShieldsConfig) -> PathBuf {
     config.data_dir.join(CACHE_FILE)
 }
 
-/// The cached library, or `None` if absent, unreadable, for another pin, or if
-/// any source no longer matches its pinned SHA-256 (treated as missing, so it
-/// is downloaded again).
-pub fn load(config: &ShieldsConfig) -> Option<Vec<Resource>> {
-    let bytes = fs::read(cache_path(config)).ok()?;
+fn cache_prev_path(config: &ShieldsConfig) -> PathBuf {
+    config.data_dir.join(CACHE_PREV_FILE)
+}
+
+/// Verify and convert one cache file (active or `.prev`). A pinned cache is
+/// re-hashed against the compiled-in pins; a refreshed cache has its stored
+/// manifest signature re-verified and every source re-hashed against the
+/// signed manifest. Any failure is `None` (the caller falls back).
+fn load_from(path: &Path, verifier: &ManifestVerifier) -> Option<LoadedLibrary> {
+    let bytes = fs::read(path).ok()?;
     let cache: CacheFile = serde_json::from_slice(&bytes).ok()?;
-    if cache.id != LIBRARY_ID {
-        return None;
+    if cache.id == LIBRARY_ID {
+        let mut sources = Vec::new();
+        for (name, hash) in pins() {
+            let (_, text) = cache.sources.iter().find(|(file, _)| *file == name)?;
+            verify(&name, text.as_bytes(), &hash).ok()?;
+            sources.push((name, text.clone()));
+        }
+        let resources = convert(&sources).ok()?;
+        return (!resources.is_empty()).then_some(LoadedLibrary {
+            resources,
+            sequence: 0,
+            ubo_version: UBO_VERSION.to_owned(),
+        });
     }
-    let mut sources = Vec::new();
-    for (name, hash) in pins() {
-        let (_, text) = cache.sources.iter().find(|(file, _)| *file == name)?;
-        verify(&name, text.as_bytes(), &hash).ok()?;
-        sources.push((name, text.clone()));
+    if cache.id == REFRESHED_ID {
+        let (manifest_text, sig_text) = (cache.manifest.as_ref()?, cache.sig.as_ref()?);
+        if !verifier(manifest_text.as_bytes(), sig_text.as_bytes()) {
+            return None;
+        }
+        let manifest = manifest::Manifest::parse(manifest_text.as_bytes()).ok()?;
+        if !manifest::sequence_acceptable(manifest.sequence, 0) {
+            return None;
+        }
+        if cache.sources.len() != manifest.files.len() {
+            return None;
+        }
+        let mut sources = Vec::with_capacity(manifest.files.len());
+        for file in &manifest.files {
+            let (_, text) = cache
+                .sources
+                .iter()
+                .find(|(name, _)| *name == file.path)?;
+            verify(&file.path, text.as_bytes(), &file.sha256).ok()?;
+            sources.push((file.path.clone(), text.clone()));
+        }
+        let resources = convert(&sources).ok()?;
+        return (!resources.is_empty()).then_some(LoadedLibrary {
+            resources,
+            sequence: manifest.sequence,
+            ubo_version: manifest.ubo_version,
+        });
     }
-    let resources = convert(&sources).ok()?;
-    (!resources.is_empty()).then_some(resources)
+    None
+}
+
+/// The active cached library (active cache, then `.prev`), or `None` if
+/// neither verifies. For a pinned cache this is exactly the pre-refresh
+/// behaviour; for a refreshed cache the signature is re-verified and every
+/// source re-hashed on each load.
+pub fn load_info(config: &ShieldsConfig, verifier: &ManifestVerifier) -> Option<LoadedLibrary> {
+    load_from(&cache_path(config), verifier)
+        .or_else(|| load_from(&cache_prev_path(config), verifier))
+}
+
+/// The cached library's converted resources (see [`load_info`]).
+pub fn load(config: &ShieldsConfig, verifier: &ManifestVerifier) -> Option<Vec<Resource>> {
+    load_info(config, verifier).map(|loaded| loaded.resources)
+}
+
+/// Sequence of the active library (0 for the built-in pin / nothing cached).
+pub fn active_sequence(config: &ShieldsConfig, verifier: &ManifestVerifier) -> u64 {
+    load_info(config, verifier).map_or(0, |loaded| loaded.sequence)
+}
+
+/// Short provenance text for Settings, e.g. `uBlock Origin 1.77.4 (built-in)`
+/// or `uBlock Origin 1.78.0 (signed manifest, sequence 3)`.
+pub fn version_label(config: &ShieldsConfig, verifier: &ManifestVerifier) -> String {
+    match load_info(config, verifier) {
+        Some(loaded) if loaded.sequence == 0 => {
+            format!("uBlock Origin {} (built-in)", loaded.ubo_version)
+        }
+        Some(loaded) => format!(
+            "uBlock Origin {} (signed manifest, sequence {})",
+            loaded.ubo_version, loaded.sequence
+        ),
+        None => format!("uBlock Origin {UBO_VERSION} (built-in)"),
+    }
 }
 
 /// Cache verified sources (as returned by [`download`]).
@@ -325,9 +431,61 @@ pub fn save(config: &ShieldsConfig, sources: &[(String, String)]) -> io::Result<
     result
 }
 
+/// Atomically install a verified refreshed library: write the new cache to a
+/// temp file, fsync, move the current cache to `.prev`, then rename the temp
+/// into place. A crash between the renames leaves `.prev` for load fallback.
+/// The signed manifest and its signature are stored inside the cache entry.
+pub fn install_refreshed(
+    config: &ShieldsConfig,
+    sources: &[(String, String)],
+    manifest_bytes: &[u8],
+    sig_bytes: &[u8],
+) -> io::Result<()> {
+    let manifest = String::from_utf8(manifest_bytes.to_vec()).map_err(io::Error::other)?;
+    let sig = String::from_utf8(sig_bytes.to_vec()).map_err(io::Error::other)?;
+    let cache = CacheFile {
+        id: REFRESHED_ID.to_owned(),
+        sources: sources.to_vec(),
+        manifest: Some(manifest),
+        sig: Some(sig),
+    };
+    let bytes = serde_json::to_vec(&cache).map_err(io::Error::other)?;
+    fs::create_dir_all(&config.data_dir)?;
+    let temp = config.data_dir.join(format!(
+        "scriptlets-{}-{}.tmp",
+        std::process::id(),
+        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    let write_temp = (|| {
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        io::Result::Ok(())
+    })();
+    if let Err(error) = write_temp {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+    let current = cache_path(config);
+    let result = (|| {
+        if current.exists() {
+            fs::rename(&current, cache_prev_path(config))?;
+        }
+        fs::rename(&temp, &current)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
 const FAILURE_MARKER: &str = "scriptlets.failed";
 /// After a failed download, wait this long before it makes lists "due" again.
 const RETRY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+const REFRESH_MARKER: &str = "scriptlets.refreshed";
+/// A manifest refresh is attempted at most once per this long on success.
+const REFRESH_INTERVAL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Record a failed download so an offline or blocked host does not re-download
 /// every filter list on each start.
@@ -347,8 +505,8 @@ pub enum LibraryStatus {
     Missing,
 }
 
-pub fn status(config: &ShieldsConfig) -> LibraryStatus {
-    if load(config).is_some() {
+pub fn status(config: &ShieldsConfig, verifier: &ManifestVerifier) -> LibraryStatus {
+    if load(config, verifier).is_some() {
         LibraryStatus::Ready
     } else if config.data_dir.join(FAILURE_MARKER).exists() {
         LibraryStatus::Failed
@@ -357,14 +515,179 @@ pub fn status(config: &ShieldsConfig) -> LibraryStatus {
     }
 }
 
+/// Marker modification time, if the marker exists.
+fn marker_time(config: &ShieldsConfig, marker: &str) -> Option<SystemTime> {
+    fs::metadata(config.data_dir.join(marker))
+        .and_then(|meta| meta.modified())
+        .ok()
+}
+
 /// True when the library is not cached and no failed attempt is recent.
-pub fn fetch_due(config: &ShieldsConfig) -> bool {
-    load(config).is_none()
-        && fs::metadata(config.data_dir.join(FAILURE_MARKER))
-            .and_then(|meta| meta.modified())
-            .ok()
+pub fn fetch_due(config: &ShieldsConfig, verifier: &ManifestVerifier) -> bool {
+    load(config, verifier).is_none()
+        && marker_time(config, FAILURE_MARKER)
             .and_then(|modified| modified.elapsed().ok())
             .is_none_or(|age| age > RETRY_AFTER)
+}
+
+/// Refresh schedule: at most once per [`REFRESH_INTERVAL`] after a success,
+/// and not within [`RETRY_AFTER`] after a failure. A marker timestamp in the
+/// future (clock moved back) counts as recent.
+pub fn refresh_due_at(
+    now: SystemTime,
+    last_success: Option<SystemTime>,
+    last_failure: Option<SystemTime>,
+) -> bool {
+    let recent = |time: Option<SystemTime>, window: Duration| {
+        time.is_some_and(|time| now.duration_since(time).map_or(true, |age| age < window))
+    };
+    !recent(last_failure, RETRY_AFTER) && !recent(last_success, REFRESH_INTERVAL)
+}
+
+/// True when a signed-manifest refresh should be attempted now.
+pub fn refresh_due(config: &ShieldsConfig) -> bool {
+    refresh_due_at(
+        SystemTime::now(),
+        marker_time(config, REFRESH_MARKER),
+        marker_time(config, FAILURE_MARKER),
+    )
+}
+
+/// Record a completed refresh check (new library installed or already
+/// current) and clear the failure marker.
+fn note_refresh_success(config: &ShieldsConfig) {
+    let _ = fs::create_dir_all(&config.data_dir)
+        .and_then(|()| fs::write(config.data_dir.join(REFRESH_MARKER), b""));
+    let _ = fs::remove_file(config.data_dir.join(FAILURE_MARKER));
+}
+
+// ---------------------------------------------------------------- refresh
+
+/// HTTPS agent for manifest/source downloads: https only (a redirect to
+/// plain http is refused) and redirect history kept so every hop's host can
+/// be checked against an allowlist before the body is read.
+fn refresh_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .user_agent("Manul/0.1")
+        .https_only(true)
+        .save_redirect_history(true)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into()
+}
+
+/// GET `url` (at most `cap` bytes). Every URI in the redirect chain, final
+/// included, must be https on one of `hosts`.
+fn fetch_url(agent: &ureq::Agent, url: &str, cap: u64, hosts: &[&str]) -> Result<Vec<u8>> {
+    use ureq::ResponseExt as _;
+    let mut response = agent
+        .get(url)
+        .call()
+        .map_err(|error| ShieldsError(format!("scriptlet refresh {url}: {error}")))?;
+    let chain: Vec<String> = match response.get_redirect_history() {
+        Some(history) => history.iter().map(ToString::to_string).collect(),
+        None => vec![response.get_uri().to_string()],
+    };
+    if chain.is_empty() || !chain.iter().all(|uri| manifest::https_url_on_hosts(uri, hosts)) {
+        return Err(ShieldsError(format!(
+            "scriptlet refresh {url}: redirect outside the allowlist"
+        )));
+    }
+    response
+        .body_mut()
+        .with_config()
+        .limit(cap)
+        .read_to_vec()
+        .map_err(|error| ShieldsError(format!("scriptlet refresh {url}: {error}")))
+}
+
+/// Attempt a signed-manifest refresh (blocking network I/O; background
+/// thread only). On success returns the resources to use (the new library,
+/// or the current one when nothing newer is published) and stamps the
+/// refresh marker. On any failure the failure marker is stamped (24 h
+/// backoff), the error is returned, and nothing on disk has changed.
+pub fn refresh(
+    config: &ShieldsConfig,
+    verifier: &ManifestVerifier,
+) -> Result<Option<Vec<Resource>>> {
+    let agent = refresh_agent();
+    refresh_with(config, verifier, &|url, cap, hosts| {
+        fetch_url(&agent, url, cap, hosts)
+    })
+}
+
+fn refresh_with(
+    config: &ShieldsConfig,
+    verifier: &ManifestVerifier,
+    fetch: &dyn Fn(&str, u64, &[&str]) -> Result<Vec<u8>>,
+) -> Result<Option<Vec<Resource>>> {
+    match refresh_inner(config, verifier, fetch) {
+        Ok(resources) => {
+            note_refresh_success(config);
+            Ok(resources)
+        }
+        Err(error) => {
+            note_failure(config);
+            Err(error)
+        }
+    }
+}
+
+fn refresh_inner(
+    config: &ShieldsConfig,
+    verifier: &ManifestVerifier,
+    fetch: &dyn Fn(&str, u64, &[&str]) -> Result<Vec<u8>>,
+) -> Result<Option<Vec<Resource>>> {
+    if !manifest::https_url_on_hosts(manifest::MANIFEST_URL, manifest::MANIFEST_HOSTS)
+        || !manifest::https_url_on_hosts(manifest::MANIFEST_SIG_URL, manifest::MANIFEST_HOSTS)
+    {
+        return Err(ShieldsError(
+            "scriptlet refresh: manifest URL is not an allowlisted https URL".into(),
+        ));
+    }
+    let manifest_bytes = fetch(
+        manifest::MANIFEST_URL,
+        manifest::MAX_MANIFEST_BYTES,
+        manifest::MANIFEST_HOSTS,
+    )?;
+    let sig_bytes = fetch(
+        manifest::MANIFEST_SIG_URL,
+        manifest::MAX_SIG_BYTES,
+        manifest::MANIFEST_HOSTS,
+    )?;
+    if !verifier(&manifest_bytes, &sig_bytes) {
+        return Err(ShieldsError(
+            "scriptlet refresh: manifest signature does not verify".into(),
+        ));
+    }
+    // Parse only after the signature has authenticated the bytes.
+    let manifest = manifest::Manifest::parse(&manifest_bytes)?;
+    let active = load_info(config, verifier);
+    let active_sequence = active.as_ref().map_or(0, |loaded| loaded.sequence);
+    if !manifest::sequence_acceptable(manifest.sequence, active_sequence) {
+        return Ok(active.map(|loaded| loaded.resources));
+    }
+    let mut sources = Vec::with_capacity(manifest.files.len());
+    for file in &manifest.files {
+        let url = manifest::file_url(&manifest.commit, &file.path)?;
+        if !manifest::https_url_on_hosts(&url, manifest::SOURCE_HOSTS) {
+            return Err(ShieldsError(format!(
+                "scriptlet refresh: source URL for {} is not allowlisted",
+                file.path
+            )));
+        }
+        let bytes = fetch(&url, MAX_FILE_BYTES, manifest::SOURCE_HOSTS)?;
+        verify(&file.path, &bytes, &file.sha256)?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| ShieldsError(format!("scriptlet library {}: not UTF-8", file.path)))?;
+        sources.push((file.path.clone(), text));
+    }
+    // Convert the whole library before touching the cache: any failure here
+    // leaves the active library (and `.prev`) exactly as they were.
+    let resources = convert(&sources)?;
+    install_refreshed(config, &sources, &manifest_bytes, &sig_bytes)
+        .map_err(|error| ShieldsError(format!("scriptlet refresh: cache: {error}")))?;
+    Ok(Some(resources))
 }
 
 // ---------------------------------------------------------------- conversion
