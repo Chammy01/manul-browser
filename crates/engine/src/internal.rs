@@ -195,6 +195,9 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         // v0.2.0 Reader view: Mozilla Readability.js v0.6.0 (Apache-2.0),
         // vendored unmodified; see reader.rs and docs/reader-mode.md.
         "/vendor/readability.js" => (js, reader::READABILITY_JS),
+        "/reader" => (html, include_str!("../pages/reader.html").as_bytes()),
+        "/reader.css" => (css, include_str!("../pages/reader.css").as_bytes()),
+        "/reader.js" => (js, include_str!("../pages/reader.js").as_bytes()),
         "/Inter-Regular.ttf" => (
             font,
             include_bytes!("../../ui/assets/fonts/Inter-Regular.ttf"),

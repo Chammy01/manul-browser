@@ -377,6 +377,23 @@ mod tests {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
+    /// The sanitizer in pages/reader.js has a node suite (reader.test.cjs)
+    /// with a shim DOM. It runs here when node is on PATH and skips when it
+    /// is not, so the cargo gate never depends on a JS runtime.
+    #[test]
+    fn node_sanitizer_suite_passes_when_node_is_available() {
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("pages/reader.test.cjs");
+        match std::process::Command::new("node").arg(&script).output() {
+            Ok(output) => assert!(
+                output.status.success(),
+                "node sanitizer suite failed:\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("could not run node for the sanitizer suite: {error}"),
+        }
+    }
+
     #[test]
     fn vendored_readability_matches_the_pinned_sha256() {
         // The test-local SHA-256 against the FIPS "abc" vector first.
