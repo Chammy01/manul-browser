@@ -373,6 +373,7 @@ impl Browser {
         let Some(tab) = self.tabs.find_mut(id) else {
             return Ok(());
         };
+        let (pinned, grouped) = (tab.record.pinned, tab.record.group_id.is_some());
         let Some((origin, scale, size)) = window
             .window()
             .with_winit_window(|native| {
@@ -427,11 +428,22 @@ impl Browser {
             }
             EventResult::Propagate
         });
+        // Keep the menu on screen: from a low sidebar row it would
+        // otherwise open below the window.
+        let menu_height = if pinned {
+            251.0
+        } else if grouped {
+            326.0
+        } else {
+            294.0
+        };
+        let menu_y = ((f64::from(y) * scale).round() as i32)
+            .min((f64::from(size.height) - menu_height * scale).max(0.0) as i32);
         popup.window().set_position(PhysicalPosition::new(
             origin.x
                 + ((f64::from(x) * scale).round() as i32)
                     .min(size.width as i32 - (236.0 * scale).round() as i32),
-            origin.y + (f64::from(y) * scale).round() as i32,
+            origin.y + menu_y,
         ));
         popup.show()?;
         if let (Some(owner), Some(native)) =

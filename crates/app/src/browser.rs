@@ -466,6 +466,7 @@ impl Browser {
         window.set_tabs(tab_rows.clone().into());
         window.set_shields_blocked_count(0);
         window.set_private_window(kind.is_private());
+        window.set_vertical_tabs(shared.settings.borrow().vertical_tabs);
 
         let browser = Rc::new_cyclic(|browser| {
             RefCell::new(Self {
@@ -1302,12 +1303,21 @@ impl Browser {
     /// v0.1.7: bring the engine, every Slint component and this window's
     /// WebViews to the saved theme. Idempotent; each window runs it once.
     fn apply_theme(&mut self) -> AppResult {
-        let (theme, motion) = {
+        let (theme, motion, vertical_tabs) = {
             let settings = self.settings.borrow();
-            (settings.theme, settings.newtab_motion)
+            (
+                settings.theme,
+                settings.newtab_motion,
+                settings.vertical_tabs,
+            )
         };
         manul_engine::theme::set(theme);
         manul_engine::theme::set_motion(motion);
+        // v0.2.0: the strip orientation also changes the web view's bounds.
+        if let Some(window) = self.window.upgrade() {
+            window.set_vertical_tabs(vertical_tabs);
+            self.sync_view_bounds(&window)?;
+        }
         if manul_ui::current_theme() != theme {
             manul_ui::set_theme(theme);
         }
@@ -1835,16 +1845,39 @@ fn content_bounds(window: &AppWindow) -> Bounds {
                 f64::from(window.window().scale_factor()),
             )
         });
-    let chrome = (f64::from(window.get_chrome_height()) * scale).round() as u32;
     let inset = window_hwnd(window.window()).map_or(0, crate::window_frame::resize_inset);
-    let x = inset.min(width / 2);
+    content_rect(
+        width,
+        height,
+        scale,
+        f64::from(window.get_chrome_height()),
+        f64::from(window.get_sidebar_width()),
+        inset,
+    )
+}
+
+/// Web-content rectangle in physical pixels: right of the frame inset and
+/// the vertical-tabs sidebar (0px in the horizontal layout), below the
+/// chrome. Pure so both layouts are unit-tested.
+fn content_rect(
+    width: u32,
+    height: u32,
+    scale: f64,
+    chrome_height: f64,
+    sidebar_width: f64,
+    inset: u32,
+) -> Bounds {
+    let chrome = (chrome_height * scale).round() as u32;
+    let sidebar = (sidebar_width.max(0.0) * scale).round() as u32;
+    let left_inset = inset.min(width / 2);
+    let x = left_inset.saturating_add(sidebar).min(width);
     let bottom = height.saturating_sub(inset);
     let y = chrome.min(bottom);
     Bounds {
         x: x as i32,
         y: y as i32,
-        width: width - 2 * x,
-        height: bottom - y,
+        width: width.saturating_sub(2 * left_inset).saturating_sub(sidebar),
+        height: bottom.saturating_sub(y),
     }
 }
 
@@ -1902,6 +1935,39 @@ mod refresh_tests {
             !should_refresh(true, false, true),
             "never from a private window"
         );
+    }
+
+    #[test]
+    fn content_rect_matches_the_horizontal_layout_without_a_sidebar() {
+        // 1280x800 logical at 100%, 42px strip + 48px toolbar, 8px inset.
+        let bounds = content_rect(1280, 800, 1.0, 90.0, 0.0, 8);
+        assert_eq!(
+            bounds,
+            Bounds {
+                x: 8,
+                y: 90,
+                width: 1280 - 16,
+                height: 800 - 8 - 90,
+            }
+        );
+    }
+
+    #[test]
+    fn content_rect_offsets_right_of_the_vertical_sidebar() {
+        // 150% scaling, toolbar-only chrome (48px), 232px sidebar.
+        let bounds = content_rect(1920, 1200, 1.5, 48.0, 232.0, 8);
+        assert_eq!(bounds.x, 8 + 348);
+        assert_eq!(bounds.y, 72);
+        assert_eq!(bounds.width, 1920 - 16 - 348);
+        assert_eq!(bounds.height, 1200 - 8 - 72);
+    }
+
+    #[test]
+    fn content_rect_never_underflows_a_tiny_window() {
+        let bounds = content_rect(100, 60, 2.0, 48.0, 232.0, 8);
+        assert_eq!(bounds.width, 0);
+        assert_eq!(bounds.height, 0);
+        assert!(bounds.x <= 100);
     }
 
     #[test]

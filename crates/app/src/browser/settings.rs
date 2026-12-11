@@ -244,6 +244,9 @@ enum SettingsRequest {
     /// v0.1.8 Animated new tab: applies at once, separate from Save.
     #[serde(rename = "settings.setNewtabMotion")]
     SetNewtabMotion { on: bool },
+    /// v0.2.0 Vertical tabs: applies at once, separate from Save.
+    #[serde(rename = "settings.setVerticalTabs")]
+    SetVerticalTabs { on: bool },
     #[serde(rename = "settings.validateSearch")]
     ValidateSearch { template: String },
     /// v0.1.10: delete every remembered address-bar search.
@@ -304,9 +307,14 @@ fn minutes_of(after: Option<Duration>) -> u64 {
 }
 
 impl SetRequest {
-    /// `theme` and `newtab_motion` are kept from the current settings: the
-    /// page sets them on its own.
-    fn into_settings(self, theme: ThemeId, newtab_motion: bool) -> Result<Settings, String> {
+    /// `theme`, `newtab_motion` and `vertical_tabs` are kept from the
+    /// current settings: the page sets them on their own.
+    fn into_settings(
+        self,
+        theme: ThemeId,
+        newtab_motion: bool,
+        vertical_tabs: bool,
+    ) -> Result<Settings, String> {
         let startup = match self.startup.as_str() {
             "restore" => Startup::RestoreSession,
             "new-tab" => Startup::NewTab,
@@ -346,6 +354,7 @@ impl SetRequest {
             remember_searches: self.remember_searches,
             theme,
             newtab_motion,
+            vertical_tabs,
         };
         settings.validate()?;
         Ok(settings)
@@ -384,6 +393,7 @@ fn settings_json(settings: &Settings) -> Value {
         "rememberSearches": settings.remember_searches,
         "theme": settings.theme.key(),
         "newtabMotion": settings.newtab_motion,
+        "verticalTabs": settings.vertical_tabs,
     })
 }
 
@@ -405,11 +415,11 @@ impl Browser {
                 self.settings_view()
             }
             SettingsRequest::Set(request) => {
-                let (theme, motion) = {
+                let (theme, motion, vertical) = {
                     let current = self.settings.borrow();
-                    (current.theme, current.newtab_motion)
+                    (current.theme, current.newtab_motion, current.vertical_tabs)
                 };
-                let settings = request.into_settings(theme, motion)?;
+                let settings = request.into_settings(theme, motion, vertical)?;
                 self.store.set_settings(&settings)?;
                 // New pages use it at once; open pages keep what they already run.
                 self.shields
@@ -443,6 +453,18 @@ impl Browser {
                 manul_engine::theme::set_motion(on);
                 self.broadcast(|| Action::ApplyTheme);
                 json!({ "newtabMotion": on })
+            }
+            SettingsRequest::SetVerticalTabs { on } => {
+                let settings = Settings {
+                    vertical_tabs: on,
+                    ..self.settings.borrow().clone()
+                };
+                self.store.set_settings(&settings)?;
+                *self.settings.borrow_mut() = settings;
+                // ApplyTheme re-renders every window's chrome and re-lays
+                // out its WebViews for the new strip orientation.
+                self.broadcast(|| Action::ApplyTheme);
+                json!({ "verticalTabs": on })
             }
             SettingsRequest::ClearSearches => {
                 if self.persist.is_private() {
@@ -589,18 +611,18 @@ mod tests {
     #[test]
     fn set_request_maps_and_validates() {
         let settings = request("duckduckgo", "", 10, 60)
-            .into_settings(ThemeId::Manul, true)
+            .into_settings(ThemeId::Manul, true, false)
             .unwrap();
         assert_eq!(settings.search, SearchEngine::DuckDuckGo);
         assert_eq!(settings.suspend_after, minutes(10));
         assert_eq!(settings.discard_after, minutes(60));
         let never = request("brave", "", 0, 0)
-            .into_settings(ThemeId::Manul, true)
+            .into_settings(ThemeId::Manul, true, false)
             .unwrap();
         assert_eq!((never.suspend_after, never.discard_after), (None, None));
         assert_eq!(
             request("custom", " https://a.test/?q={} ", 5, 30)
-                .into_settings(ThemeId::Manul, true)
+                .into_settings(ThemeId::Manul, true, false)
                 .unwrap()
                 .search,
             SearchEngine::Custom("https://a.test/?q={}".into())
@@ -611,29 +633,29 @@ mod tests {
     fn set_request_rejects_bad_input() {
         assert!(
             request("custom", "http://a.test/?q={}", 5, 30)
-                .into_settings(ThemeId::Manul, true)
+                .into_settings(ThemeId::Manul, true, false)
                 .is_err()
         );
         assert!(
             request("bing", "", 5, 30)
-                .into_settings(ThemeId::Manul, true)
+                .into_settings(ThemeId::Manul, true, false)
                 .is_err()
         );
         // Discard must come after sleep.
         assert!(
             request("brave", "", 30, 30)
-                .into_settings(ThemeId::Manul, true)
+                .into_settings(ThemeId::Manul, true, false)
                 .is_err()
         );
         // Not one of the listed choices.
         assert!(
             request("brave", "", 7, 30)
-                .into_settings(ThemeId::Manul, true)
+                .into_settings(ThemeId::Manul, true, false)
                 .is_err()
         );
         let mut bad_dir = request("brave", "", 5, 30);
         bad_dir.download_dir = Some("Z:\\no\\such\\folder".into());
-        assert!(bad_dir.into_settings(ThemeId::Manul, true).is_err());
+        assert!(bad_dir.into_settings(ThemeId::Manul, true, false).is_err());
     }
 
     #[test]
@@ -653,13 +675,13 @@ mod tests {
         let mut off = request("google", "", 5, 30);
         off.update_check = false;
         assert!(
-            !off.into_settings(ThemeId::Manul, true)
+            !off.into_settings(ThemeId::Manul, true, false)
                 .unwrap()
                 .update_check
         );
         assert!(
             request("google", "", 5, 30)
-                .into_settings(ThemeId::Manul, true)
+                .into_settings(ThemeId::Manul, true, false)
                 .unwrap()
                 .update_check
         );
@@ -677,7 +699,7 @@ mod tests {
         let mut off = request("google", "", 5, 30);
         off.remember_searches = false;
         assert!(
-            !off.into_settings(ThemeId::Manul, true)
+            !off.into_settings(ThemeId::Manul, true, false)
                 .unwrap()
                 .remember_searches
         );
@@ -700,10 +722,14 @@ mod tests {
     fn smartscreen_toggle_maps_and_defaults_on() {
         let mut off = request("google", "", 5, 30);
         off.smartscreen = false;
-        assert!(!off.into_settings(ThemeId::Manul, true).unwrap().smartscreen);
+        assert!(
+            !off.into_settings(ThemeId::Manul, true, false)
+                .unwrap()
+                .smartscreen
+        );
         assert!(
             request("google", "", 5, 30)
-                .into_settings(ThemeId::Manul, true)
+                .into_settings(ThemeId::Manul, true, false)
                 .unwrap()
                 .smartscreen
         );
@@ -722,13 +748,13 @@ mod tests {
         strict.trusted_scriptlets = false;
         assert!(
             !strict
-                .into_settings(ThemeId::Manul, true)
+                .into_settings(ThemeId::Manul, true, false)
                 .unwrap()
                 .trusted_scriptlets
         );
         assert!(
             request("google", "", 5, 30)
-                .into_settings(ThemeId::Manul, true)
+                .into_settings(ThemeId::Manul, true, false)
                 .unwrap()
                 .trusted_scriptlets
         );
@@ -772,10 +798,21 @@ mod tests {
             "discard": 30, "downloadDir": null, "askDownload": false
         }))
         .unwrap();
-        assert!(
-            !set.into_settings(ThemeId::Manul, false)
-                .unwrap()
-                .newtab_motion
-        );
+        let kept = set.into_settings(ThemeId::Manul, false, true).unwrap();
+        assert!(!kept.newtab_motion, "the page-set value is kept");
+        assert!(kept.vertical_tabs, "the page-set value is kept");
+    }
+
+    #[test]
+    fn vertical_tabs_request_and_json() {
+        let request: SettingsRequest = serde_json::from_value(
+            json!({ "type": "settings.setVerticalTabs", "payload": { "on": true } }),
+        )
+        .unwrap();
+        assert!(matches!(
+            request,
+            SettingsRequest::SetVerticalTabs { on: true }
+        ));
+        assert_eq!(settings_json(&Settings::default())["verticalTabs"], false);
     }
 }
