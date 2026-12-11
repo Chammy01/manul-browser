@@ -18,13 +18,16 @@ use windows::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{Result, SecretString, TabEvent, TabProfile, TabView, engine_error};
+use crate::{
+    Result, SecretString, SignupConstraints, SignupFillStatus, TabEvent, TabProfile, TabView,
+    engine_error,
+};
 
 const SCRIPT: &str = include_str!("../scripts/autofill.js");
 const MAX_MESSAGE_BYTES: usize = 32 * 1024;
 
 enum PasswordMessage {
-    Login(TabEvent),
+    Event(TabEvent),
     Edit { id: i64, edit: PasswordEdit },
 }
 
@@ -84,6 +87,43 @@ fn login_origin(source: &str) -> Option<String> {
     Some(origin)
 }
 
+/// Integer JSON numbers only: floats (including `1.0`) and negatives are
+/// wrong types for the signup wire fields, even when they look integral.
+fn strict_unsigned(value: &serde_json::Value) -> Option<u64> {
+    let number = value.as_number()?;
+    if number.is_f64() {
+        return None;
+    }
+    number.as_u64()
+}
+
+/// A signup `min`/`max` field: JSON `null`, or an integer in 1..=1024.
+/// Outer `None` rejects; inner `None` is a JSON null length.
+fn signup_length(value: &serde_json::Value) -> Option<Option<u32>> {
+    match value {
+        serde_json::Value::Null => Some(None),
+        serde_json::Value::Number(_) => {
+            let length = u32::try_from(strict_unsigned(value)?).ok()?;
+            (1..=1024).contains(&length).then_some(Some(length))
+        }
+        _ => None,
+    }
+}
+
+/// Cheap pre-filter on the raw UTF-16 message: only `manul|...` messages
+/// are copied into a Rust string (all autofill wire formats use it).
+fn has_manul_prefix(wide: &[u16]) -> bool {
+    let prefix: [u16; 6] = [
+        u16::from(b'm'),
+        u16::from(b'a'),
+        u16::from(b'n'),
+        u16::from(b'u'),
+        u16::from(b'l'),
+        u16::from(b'|'),
+    ];
+    wide.starts_with(&prefix)
+}
+
 fn parse_message(private: bool, source: &str, message: &str) -> Option<PasswordMessage> {
     if message.len() > MAX_MESSAGE_BYTES {
         return None;
@@ -102,10 +142,57 @@ fn parse_message(private: bool, source: &str, message: &str) -> Option<PasswordM
             },
         });
     }
+    // Signup suggestions are allowed in private tabs too (only saving a
+    // captured login stays gated), so these branches ignore `private`.
+    if let Some(payload) = message.strip_prefix("manul|signup-result|") {
+        let origin = login_origin(source)?;
+        let value = serde_json::from_str::<serde_json::Value>(payload).ok()?;
+        let object = value.as_object()?;
+        if object.len() != 1 {
+            return None;
+        }
+        let status = match object.get("s")?.as_str()? {
+            "filled" => SignupFillStatus::Filled,
+            "invalid" => SignupFillStatus::Invalid,
+            "nofield" => SignupFillStatus::NoField,
+            _ => return None,
+        };
+        return Some(PasswordMessage::Event(TabEvent::SignupFillResult {
+            origin,
+            status,
+        }));
+    }
+    if let Some(payload) = message.strip_prefix("manul|signup|") {
+        let origin = login_origin(source)?;
+        let value = serde_json::from_str::<serde_json::Value>(payload).ok()?;
+        let object = value.as_object()?;
+        if object.len() != 3 {
+            return None;
+        }
+        let fields = u8::try_from(strict_unsigned(object.get("f")?)?).ok()?;
+        if !(1..=4).contains(&fields) {
+            return None;
+        }
+        let min_length = signup_length(object.get("min")?)?;
+        let max_length = signup_length(object.get("max")?)?;
+        if let (Some(min), Some(max)) = (min_length, max_length)
+            && min > max
+        {
+            return None;
+        }
+        return Some(PasswordMessage::Event(TabEvent::SignupFormSeen {
+            origin,
+            constraints: SignupConstraints {
+                fields,
+                min_length,
+                max_length,
+            },
+        }));
+    }
     let payload = message.strip_prefix("manul|login|")?;
     let origin = login_origin(source)?;
     if payload == "null" {
-        return Some(PasswordMessage::Login(TabEvent::LoginFormSeen { origin }));
+        return Some(PasswordMessage::Event(TabEvent::LoginFormSeen { origin }));
     }
     if private {
         return None;
@@ -113,7 +200,7 @@ fn parse_message(private: bool, source: &str, message: &str) -> Option<PasswordM
     // Parse directly into two fields and wrap the password before dispatch.
     let (username, password): (String, String) = serde_json::from_str(payload).ok()?;
     let password = SecretString::new(password);
-    (!password.expose().is_empty()).then_some(PasswordMessage::Login(TabEvent::LoginSubmitted {
+    (!password.expose().is_empty()).then_some(PasswordMessage::Event(TabEvent::LoginSubmitted {
         origin,
         username,
         password,
@@ -168,7 +255,7 @@ pub(crate) fn register(
                 }
                 let source = take_pwstr(source);
                 let message = with_web_message(&args, |wide| {
-                    if wide.len() > MAX_MESSAGE_BYTES || wide.first() != Some(&u16::from(b'v')) {
+                    if wide.len() > MAX_MESSAGE_BYTES || !has_manul_prefix(wide) {
                         return None;
                     }
                     let text = Zeroizing::new(String::from_utf16_lossy(wide));
@@ -176,7 +263,7 @@ pub(crate) fn register(
                 })
                 .flatten();
                 match message {
-                    Some(PasswordMessage::Login(event)) => emit(event),
+                    Some(PasswordMessage::Event(event)) => emit(event),
                     Some(PasswordMessage::Edit { id, edit }) => {
                         let request = edit.request.clone();
                         pending.replace(Some(edit));
@@ -336,13 +423,13 @@ mod tests {
         let source = "https://example.com/login";
         assert!(matches!(
             parse_message(false, source, r#"manul|login|["user","pw"]"#),
-            Some(PasswordMessage::Login(TabEvent::LoginSubmitted { origin, username, password }))
+            Some(PasswordMessage::Event(TabEvent::LoginSubmitted { origin, username, password }))
                 if origin == "https://example.com" && username == "user" && password.expose() == "pw"
         ));
         for private in [true, false] {
             assert!(matches!(
                 parse_message(private, source, "manul|login|null"),
-                Some(PasswordMessage::Login(TabEvent::LoginFormSeen { origin }))
+                Some(PasswordMessage::Event(TabEvent::LoginFormSeen { origin }))
                     if origin == "https://example.com"
             ));
         }
@@ -390,6 +477,179 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn signup_wire_strings_round_trip_including_private_tabs() {
+        let source = "https://example.com/signup";
+        for private in [true, false] {
+            assert!(matches!(
+                parse_message(
+                    private,
+                    source,
+                    r#"manul|signup|{"f":2,"min":8,"max":64}"#
+                ),
+                Some(PasswordMessage::Event(TabEvent::SignupFormSeen { origin, constraints }))
+                    if origin == "https://example.com"
+                        && constraints == SignupConstraints {
+                            fields: 2,
+                            min_length: Some(8),
+                            max_length: Some(64),
+                        }
+            ));
+            assert!(matches!(
+                parse_message(
+                    private,
+                    source,
+                    r#"manul|signup|{"f":1,"min":null,"max":null}"#
+                ),
+                Some(PasswordMessage::Event(TabEvent::SignupFormSeen { constraints, .. }))
+                    if constraints.fields == 1
+                        && constraints.min_length.is_none()
+                        && constraints.max_length.is_none()
+            ));
+            for (wire, status) in [
+                ("filled", SignupFillStatus::Filled),
+                ("invalid", SignupFillStatus::Invalid),
+                ("nofield", SignupFillStatus::NoField),
+            ] {
+                assert!(matches!(
+                    parse_message(
+                        private,
+                        source,
+                        &format!(r#"manul|signup-result|{{"s":"{wire}"}}"#)
+                    ),
+                    Some(PasswordMessage::Event(TabEvent::SignupFillResult { origin, status: got }))
+                        if origin == "https://example.com" && got == status
+                ));
+            }
+        }
+        // Boundary lengths are accepted.
+        for payload in [
+            r#"manul|signup|{"f":4,"min":1,"max":1024}"#,
+            r#"manul|signup|{"f":1,"min":1024,"max":null}"#,
+            r#"manul|signup|{"f":1,"min":null,"max":1}"#,
+        ] {
+            assert!(parse_message(false, source, payload).is_some(), "{payload}");
+        }
+    }
+
+    #[test]
+    fn signup_wire_strings_reject_every_malformed_shape() {
+        let source = "https://example.com/signup";
+        for message in [
+            // Unknown or missing keys.
+            r#"manul|signup|{"f":1,"min":null,"max":null,"x":1}"#,
+            r#"manul|signup|{"f":1,"min":null}"#,
+            r#"manul|signup|{"min":null,"max":null}"#,
+            r#"manul|signup|{"f":1,"min":null,"maximum":null}"#,
+            r#"manul|signup-result|{"s":"filled","x":1}"#,
+            r#"manul|signup-result|{}"#,
+            // Wrong JSON types (floats and negatives are not integers here).
+            r#"manul|signup|{"f":"1","min":null,"max":null}"#,
+            r#"manul|signup|{"f":1.0,"min":null,"max":null}"#,
+            r#"manul|signup|{"f":1.5,"min":null,"max":null}"#,
+            r#"manul|signup|{"f":-1,"min":null,"max":null}"#,
+            r#"manul|signup|{"f":true,"min":null,"max":null}"#,
+            r#"manul|signup|{"f":1,"min":"8","max":null}"#,
+            r#"manul|signup|{"f":1,"min":8.0,"max":null}"#,
+            r#"manul|signup|{"f":1,"min":null,"max":false}"#,
+            r#"manul|signup|[1,null,null]"#,
+            r#"manul|signup|null"#,
+            r#"manul|signup-result|"filled""#,
+            r#"manul|signup-result|{"s":1}"#,
+            r#"manul|signup-result|{"s":null}"#,
+            // Range violations.
+            r#"manul|signup|{"f":0,"min":null,"max":null}"#,
+            r#"manul|signup|{"f":5,"min":null,"max":null}"#,
+            r#"manul|signup|{"f":1,"min":0,"max":null}"#,
+            r#"manul|signup|{"f":1,"min":null,"max":0}"#,
+            r#"manul|signup|{"f":1,"min":1025,"max":null}"#,
+            r#"manul|signup|{"f":1,"min":null,"max":2000}"#,
+            r#"manul|signup|{"f":1,"min":-8,"max":null}"#,
+            r#"manul|signup|{"f":1,"min":64,"max":8}"#,
+            // Trailing garbage and truncated JSON.
+            r#"manul|signup|{"f":1,"min":null,"max":null}xyz"#,
+            r#"manul|signup|{"f":1,"min":null"#,
+            // Bad status strings.
+            r#"manul|signup-result|{"s":"ok"}"#,
+            r#"manul|signup-result|{"s":"Filled"}"#,
+            r#"manul|signup-result|{"s":""}"#,
+            // Lookalike prefixes must not be accepted as signup messages.
+            r#"manul|signupresult|{"s":"filled"}"#,
+            r#"manul|signups|{"f":1,"min":null,"max":null}"#,
+        ] {
+            assert!(parse_message(false, source, message).is_none(), "{message}");
+            assert!(
+                parse_message(true, source, message).is_none(),
+                "private: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn signup_wire_strings_require_an_http_origin_and_fit_the_cap() {
+        for source in [
+            "http://example.com/signup",
+            "https://manul.localhost/signup",
+            "manul://signup",
+            "not a url",
+        ] {
+            for message in [
+                r#"manul|signup|{"f":1,"min":null,"max":null}"#,
+                r#"manul|signup-result|{"s":"filled"}"#,
+            ] {
+                assert!(
+                    parse_message(false, source, message).is_none(),
+                    "{source} {message}"
+                );
+            }
+        }
+        // Localhost http is a valid login origin and is accepted.
+        assert!(
+            parse_message(
+                false,
+                "http://localhost:3000/signup",
+                r#"manul|signup|{"f":1,"min":null,"max":null}"#
+            )
+            .is_some()
+        );
+        let oversized = format!(
+            "manul|signup|{:<width$}",
+            r#"{"f":1,"min":null,"max":null}"#,
+            width = MAX_MESSAGE_BYTES + 1
+        );
+        assert!(oversized.len() > MAX_MESSAGE_BYTES);
+        assert!(parse_message(false, "https://example.com/signup", &oversized).is_none());
+        let oversized_result = format!(
+            "manul|signup-result|{:<width$}",
+            r#"{"s":"filled"}"#,
+            width = MAX_MESSAGE_BYTES + 1
+        );
+        assert!(parse_message(false, "https://example.com/signup", &oversized_result).is_none());
+    }
+
+    #[test]
+    fn manul_prefix_sniffing_matches_only_autofill_wire_prefixes() {
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        for accepted in [
+            "manul|login|null",
+            "manul|signup|{}",
+            "manul|signup-result|{}",
+            "manul|password-edit|[1,\"r\",\"p\"]",
+        ] {
+            assert!(has_manul_prefix(&wide(accepted)), "{accepted}");
+        }
+        for rejected in [
+            "",
+            "m",
+            "manul",
+            "manu|login|",
+            "xmanul|login|",
+            "{\"type\":\"x\"}",
+        ] {
+            assert!(!has_manul_prefix(&wide(rejected)), "{rejected}");
+        }
     }
 
     /// The pure signup classifier in scripts/autofill.js (between the PURE
