@@ -1,8 +1,7 @@
-(draft)
 # Manul v0.2.0
 
-A unified address bar and an optional vertical tab sidebar, on top of
-[v0.1.12](release-notes-v0.1.12.md).
+A unified address bar, optional vertical tabs, a stronger password manager, Reader view and a
+refreshable Shields scriptlet library, on top of [v0.1.12](release-notes-v0.1.12.md).
 
 ## New
 
