@@ -125,6 +125,9 @@ pub struct Settings {
     /// v0.1.10: remember what you search for in the address bar (never in a
     /// private window). On unless the user turns it off.
     pub remember_searches: bool,
+    /// v0.2.0: tabs in a left sidebar instead of the top strip. Off unless
+    /// the user turns it on.
+    pub vertical_tabs: bool,
 }
 
 /// What the last update check found. Kept apart from `Settings`: the user
@@ -152,6 +155,7 @@ impl Default for Settings {
             newtab_motion: true,
             smartscreen: true,
             remember_searches: true,
+            vertical_tabs: false,
         }
     }
 }
@@ -192,6 +196,7 @@ const KEY_THEME: &str = "settings.theme";
 const KEY_NEWTAB_MOTION: &str = "settings.newtab_motion";
 const KEY_SMARTSCREEN: &str = "settings.smartscreen";
 const KEY_REMEMBER_SEARCHES: &str = "settings.remember_searches";
+const KEY_VERTICAL_TABS: &str = "settings.vertical_tabs";
 const KEY_UPDATE_LAST: &str = "update.last_check";
 const KEY_UPDATE_AVAILABLE: &str = "update.available";
 const KEY_RESTORE_ONCE: &str = "update.restore_once";
@@ -260,6 +265,7 @@ impl SessionStore {
         settings.newtab_motion = self.pref(KEY_NEWTAB_MOTION)?.as_deref() != Some("0");
         settings.smartscreen = self.pref(KEY_SMARTSCREEN)?.as_deref() != Some("0");
         settings.remember_searches = self.pref(KEY_REMEMBER_SEARCHES)?.as_deref() != Some("0");
+        settings.vertical_tabs = self.pref(KEY_VERTICAL_TABS)?.as_deref() == Some("1");
         Ok(settings)
     }
 
@@ -365,6 +371,10 @@ impl SessionStore {
             KEY_REMEMBER_SEARCHES,
             if settings.remember_searches { "1" } else { "0" },
         )?;
+        self.set_pref(
+            KEY_VERTICAL_TABS,
+            if settings.vertical_tabs { "1" } else { "0" },
+        )?;
         Ok(())
     }
 }
@@ -436,6 +446,7 @@ mod tests {
             newtab_motion: false,
             smartscreen: false,
             remember_searches: false,
+            vertical_tabs: true,
         };
         store.set_settings(&settings).unwrap();
         assert_eq!(store.settings().unwrap(), settings);
@@ -654,6 +665,32 @@ mod tests {
         }
         store.set_pref(KEY_SMARTSCREEN, "maybe").unwrap();
         assert!(store.settings().unwrap().smartscreen, "garbage reads as on");
+    }
+
+    #[test]
+    fn vertical_tabs_defaults_off_and_round_trips() {
+        let store = store();
+        assert!(!Settings::default().vertical_tabs);
+        assert!(!store.settings().unwrap().vertical_tabs);
+        for on in [true, false] {
+            let settings = Settings {
+                vertical_tabs: on,
+                ..Settings::default()
+            };
+            store.set_settings(&settings).unwrap();
+            assert_eq!(
+                store.pref(KEY_VERTICAL_TABS).unwrap().as_deref(),
+                Some(if on { "1" } else { "0" })
+            );
+            assert_eq!(store.settings().unwrap().vertical_tabs, on);
+        }
+        // Garbage reads as off without rewriting the stored value.
+        store.set_pref(KEY_VERTICAL_TABS, "maybe").unwrap();
+        assert!(!store.settings().unwrap().vertical_tabs);
+        assert_eq!(
+            store.pref(KEY_VERTICAL_TABS).unwrap().as_deref(),
+            Some("maybe")
+        );
     }
 
     #[test]
